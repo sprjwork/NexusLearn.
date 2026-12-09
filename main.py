@@ -1,0 +1,316 @@
+"""
+NexusLearn — Personalized Teaching Desktop App
+Main entry point with sidebar navigation.
+"""
+import tkinter.messagebox
+import customtkinter as ctk
+import os
+import sys
+from typing import Any
+from datetime import datetime
+
+# Add project root to path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from data.vault_reader import VaultReader
+from data.db import ProgressDB
+from ui.dashboard import DashboardView
+from ui.quiz import QuizView
+from ui.exam import ExamView
+from ui.flashcards import FlashcardView
+from ui.progress import ProgressView
+
+
+class NexusLearn(ctk.CTk):
+    """Main application window."""
+
+    ACCENT = "#7C3AED"
+    ACCENT_HOVER = "#6D28D9"
+    BG_DARK = "#0F172A"
+    BG_DARKER = "#0A0F1D"
+    BG_CARD = "#1E293B"
+    BG_SIDEBAR = "#0F172A"
+    TEXT_PRIMARY = "#F1F5F9"
+    TEXT_SECONDARY = "#94A3B8"
+    TEXT_MUTED = "#64748B"
+    BORDER = "#1E293B"
+
+    def __init__(self):
+        super().__init__()
+        self.current_view = "dashboard"
+        self.db: Any = None
+        self.vault_data: Any = None
+
+        self._setup_window()
+        self._setup_styles()
+        self._load_data()
+        self._build_layout()
+
+    def _setup_window(self):
+        """Configure main window."""
+        self.title("NexusLearn — Personalized Teaching")
+        self.geometry("1400x900")
+        self.minsize(1000, 700)
+        self.configure(fg_color=self.BG_DARK)
+
+        # Center window
+        screen_w = self.winfo_screenwidth()
+        screen_h = self.winfo_screenheight()
+        x = (screen_w - 1400) // 2
+        y = (screen_h - 900) // 2
+        self.geometry(f"1400x900+{x}+{y}")
+
+    def _setup_styles(self):
+        """Configure CustomTkinter styles."""
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("dark-blue")
+
+    def _load_data(self):
+        """Load vault data and initialize database."""
+        vault_path = r"C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Teacher Files"
+        db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nexus_learn.db")
+
+        print("Loading vault data...")
+        self.vault_data = VaultReader(vault_path).parse_all()
+        print(f"  Loaded {len(self.vault_data.subjects)} subjects")
+
+        print("Initializing database...")
+        self.db = ProgressDB(db_path)
+        self.db.init_db()
+        print("  Database ready")
+
+    def _build_layout(self):
+        """Build the main app layout with sidebar and content area."""
+        # Main container
+        self.container = ctk.CTkFrame(self, fg_color=self.BG_DARK)
+        self.container.pack(fill='both', expand=True)
+
+        # Sidebar
+        self._build_sidebar()
+
+        # Content area
+        self.content_frame = ctk.CTkFrame(self.container, fg_color=self.BG_DARK)
+        self.content_frame.pack(fill='both', expand=True, side='right')
+
+        # Show default view
+        self._show_view("dashboard")
+
+    def _build_sidebar(self):
+        """Build sidebar navigation."""
+        sidebar = ctk.CTkFrame(self.container, fg_color=self.BG_SIDEBAR, width=220)
+        sidebar.pack(fill='y', side='left', padx=0)
+        sidebar.pack_propagate(False)
+
+        # Logo
+        logo_frame = ctk.CTkFrame(sidebar, fg_color="transparent")
+        logo_frame.pack(fill='x', pady=(15, 20), padx=10)
+
+        ctk.CTkLabel(logo_frame, text="🎓 NexusLearn",
+                     font=ctk.CTkFont(size=18, weight="bold"),
+                     text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=5)
+
+        ctk.CTkLabel(logo_frame, text="Your Personal Teacher",
+                     font=ctk.CTkFont(size=10),
+                     text_color=self.TEXT_MUTED).pack(anchor='w', padx=5)
+
+        # Navigation
+        nav_items = [
+            ("Dashboard", "🏠", "dashboard"),
+            ("Teach", "📖", "teach"),
+            ("Videos", "🎬", "videos"),
+            ("Quiz", "📝", "quiz"),
+            ("Exam", "📋", "exam"),
+            ("Flashcards", "🃏", "flashcards"),
+            ("Progress", "📊", "progress"),
+        ]
+
+        self.nav_buttons = {}
+        for label, icon, view_name in nav_items:
+            btn = ctk.CTkFrame(sidebar, fg_color="transparent")
+            btn.pack(fill='x', padx=8, pady=2)
+
+            btn_inner = ctk.CTkButton(
+                btn,
+                text=f"{icon}  {label}",
+                font=ctk.CTkFont(size=13),
+                fg_color="transparent",
+                hover_color=self.BG_CARD,
+                text_color=self.TEXT_SECONDARY,
+                anchor='w',
+                height=36,
+                corner_radius=8,
+                command=lambda v=view_name: self._show_view(v)
+            )
+            btn_inner.pack(fill='x', padx=2, pady=1)
+            self.nav_buttons[view_name] = btn_inner
+
+        # Bottom section
+        ctk.CTkFrame(sidebar, fg_color=self.BORDER, height=1).pack(fill='x', padx=10, pady=10)
+
+        # Student profile
+        profile = ctk.CTkFrame(sidebar, fg_color="transparent")
+        profile.pack(fill='x', padx=10, pady=5)
+
+        ctk.CTkLabel(profile, text="👤 Sepehr Jelvegar",
+                     font=ctk.CTkFont(size=12, weight="bold"),
+                     text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=5)
+        ctk.CTkLabel(profile, text="UCF — Electrical Engineering",
+                     font=ctk.CTkFont(size=10),
+                     text_color=self.TEXT_MUTED).pack(anchor='w', padx=5)
+
+    def _show_view(self, view_name, topic=None, subject=None):
+        """Switch between views."""
+        # Update sidebar highlight
+        for name, btn in self.nav_buttons.items():
+            btn.configure(fg_color=self.ACCENT if name == view_name else "transparent",
+                          text_color=self.TEXT_PRIMARY if name == view_name else self.TEXT_SECONDARY)
+
+        # Clear content area
+        for widget in self.content_frame.winfo_children():
+            widget.destroy()
+
+        # Create view
+        self.current_view = view_name
+
+        if view_name == "dashboard":
+            DashboardView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "quiz":
+            QuizView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "exam":
+            ExamView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "flashcards":
+            FlashcardView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "progress":
+            ProgressView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "teach":
+            self._show_teach_view()
+        elif view_name == "subject_detail":
+            from ui.subject_detail import SubjectDetailView
+            SubjectDetailView(self.content_frame, self.db, self.vault_data, topic).pack(fill='both', expand=True)
+        elif view_name == "physics_weeks":
+            from ui.physics_weeks import PhysicsWeeksView
+            PhysicsWeeksView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+        elif view_name == "videos":
+            from ui.videos import VideosView
+            VideosView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
+
+    def _show_teach_view(self):
+        """Show the teaching/Q&A view."""
+        teach_frame = ctk.CTkFrame(self.content_frame, fg_color=self.BG_DARK)
+        teach_frame.pack(fill='both', expand=True)
+
+        # Header
+        header = ctk.CTkFrame(teach_frame, fg_color=self.BG_CARD, corner_radius=0)
+        header.pack(fill='x')
+
+        ctk.CTkLabel(header, text="📖 Teach Mode",
+                     font=ctk.CTkFont(size=18, weight="bold"),
+                     text_color=self.TEXT_PRIMARY, anchor='w').pack(
+                         side='left', padx=15, pady=12)
+
+        # Subject selector
+        ctk.CTkLabel(header, text="Subject:", text_color=self.TEXT_SECONDARY).pack(
+            side='right', padx=15)
+        subject_var = ctk.StringVar(value="All Topics")
+        subjects = ["All Topics"] + list(self.vault_data.subjects.keys())
+        ctk.CTkComboBox(header, values=subjects, variable=subject_var,
+                        width=200, fg_color=self.BG_DARK,
+                        button_color=self.ACCENT, text_color=self.TEXT_PRIMARY,
+                        dropdown_fg_color=self.BG_DARK).pack(side='right', padx=5)
+
+        # Chat area
+        chat_frame = ctk.CTkFrame(teach_frame, fg_color=self.BG_DARK)
+        chat_frame.pack(fill='both', expand=True, padx=15, pady=10)
+
+        # Welcome message
+        welcome = ctk.CTkFrame(chat_frame, fg_color=self.BG_CARD, corner_radius=12)
+        welcome.pack(fill='x', pady=10)
+
+        ctk.CTkLabel(welcome, text="👋 Hello! I'm your personal teacher.",
+                     font=ctk.CTkFont(size=16, weight="bold"),
+                     text_color=self.TEXT_PRIMARY).pack(pady=(10, 5))
+
+        ctk.CTkLabel(welcome, text="What would you like to learn today?\n"
+                                   "Select a subject above or type your question below.",
+                     font=ctk.CTkFont(size=12),
+                     text_color=self.TEXT_SECONDARY).pack(pady=5)
+
+        # Quick topics
+        topic_btn_frame = ctk.CTkFrame(welcome, fg_color="transparent")
+        topic_btn_frame.pack(pady=10)
+
+        # Show some topics from vault
+        topic_count = 0
+        for subj_name, subj in self.vault_data.subjects.items():
+            if topic_count >= 6:
+                break
+            for topic in subj.topics[:2]:
+                ctk.CTkButton(
+                    topic_btn_frame,
+                    text=f"{topic.name}",
+                    font=ctk.CTkFont(size=11),
+                    fg_color=self.BG_DARK,
+                    hover_color=self.ACCENT,
+                    text_color=self.TEXT_SECONDARY,
+                    corner_radius=8,
+                    height=30,
+                    width=120
+                ).grid(row=topic_count // 2, column=topic_count % 2, padx=3, pady=2)
+                topic_count += 1
+
+        # Input area
+        input_frame = ctk.CTkFrame(teach_frame, fg_color=self.BG_CARD, corner_radius=0)
+        input_frame.pack(fill='x', side='bottom', padx=15, pady=10)
+
+        ctk.CTkLabel(input_frame, text="Your question:",
+                     font=ctk.CTkFont(size=12, weight="bold"),
+                     text_color=self.TEXT_PRIMARY, anchor='w').pack(anchor='w', padx=5, pady=(5, 2))
+
+        question_entry = ctk.CTkEntry(input_frame, height=50, font=ctk.CTkFont(size=13),
+                                       placeholder_text="Type your question here...")
+        question_entry.pack(fill='x', padx=5, pady=(0, 5))
+
+        # Submit button
+        ctk.CTkButton(input_frame, text="🚀 Ask Teacher",
+                      font=ctk.CTkFont(size=13, weight="bold"),
+                      fg_color=self.ACCENT, hover_color=self.ACCENT_HOVER,
+                      command=lambda: self._handle_teach(question_entry.get(), subject_var.get())).pack(
+                          padx=5, pady=2)
+
+    def _handle_teach(self, question, subject):
+        """Handle teaching interaction."""
+        if not question.strip():
+            return
+
+        # In production, this would connect to the AI teaching engine
+        # For now, show a placeholder response
+        tkinter.messagebox.showinfo(
+            f"Teaching mode for:\nSubject: {subject}\n\nQuestion: {question}\n\n"
+            "This will connect to the AI teacher engine.\n"
+            "For now, try Quiz, Exam, or Flashcard mode!",
+            "Teach Mode"
+        )
+
+    def on_close(self):
+        """Clean shutdown."""
+        if self.db:
+            self.db.close()
+        self.destroy()
+
+
+def main():
+    """Main entry point."""
+    app = NexusLearn()
+
+    # Configure close handler
+    app.protocol("WM_DELETE_WINDOW", app.on_close)
+
+    print("NexusLearn starting...")
+    print(f"  Loading Obsidian vault from: C:\\Users\\sprje\\Hermes_Work\\Obsidian Vault\\RW\\Teacher Files")
+    print("  Starting UI...")
+
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

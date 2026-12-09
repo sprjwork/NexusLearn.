@@ -1,0 +1,322 @@
+"""
+Flashcard view — spaced repetition flashcards with Sm2 algorithm.
+Pulls real questions/answers from physics lecture slides in Obsidian vault.
+"""
+import customtkinter as ctk
+import os
+import sys
+import random
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from data.db import ProgressDB
+from data.physics_content import PhysicsContentGenerator
+
+
+class FlashcardView(ctk.CTkFrame):
+    """Spaced repetition flashcard system."""
+
+    ACCENT = "#7C3AED"
+    BG_DARK = "#0F172A"
+    BG_CARD = "#1E293B"
+    BG_HOVER = "#334155"
+    TEXT_PRIMARY = "#F1F5F9"
+    TEXT_SECONDARY = "#94A3B8"
+    TEXT_MUTED = "#64748B"
+    GREEN = "#22C55E"
+    YELLOW = "#EAB308"
+    RED = "#EF4444"
+    BLUE = "#3B82F6"
+    ORANGE = "#F97316"
+
+    def __init__(self, parent, db: ProgressDB, vault_data):
+        super().__init__(parent, fg_color=self.BG_DARK)
+        self.db = db
+        self.vault_data = vault_data
+        self.phys_gen = PhysicsContentGenerator()
+        self.current_card = None
+        self.cards_reviewed = 0
+        self.session_streak = 0
+        self._build_layout()
+
+    def _build_layout(self):
+        # Top bar with stats
+        top = ctk.CTkFrame(self, fg_color=self.BG_CARD, corner_radius=0)
+        top.pack(fill='x')
+
+        ctk.CTkLabel(top, text="🃏 Flashcards",
+                     font=ctk.CTkFont(size=18, weight="bold"),
+                     text_color=self.TEXT_PRIMARY, anchor='w').pack(
+                         side='left', padx=15, pady=10)
+
+        self.today_var = ctk.StringVar(value="Today")
+        ctk.CTkLabel(top, text="📅", text_color=self.TEXT_SECONDARY).pack(
+            side='right', padx=15)
+        ctk.CTkLabel(top, textvariable=self.today_var,
+                     text_color=self.TEXT_PRIMARY).pack(side='right')
+
+        # Session stats bar
+        stats_bar = ctk.CTkFrame(self, fg_color=self.BG_DARK, corner_radius=0)
+        stats_bar.pack(fill='x', padx=15, pady=(0, 5))
+
+        self.streak_label = ctk.CTkLabel(stats_bar, text="🔥 0 day streak",
+                                         text_color=self.ORANGE, font=ctk.CTkFont(size=12))
+        self.streak_label.pack(side='left', padx=5)
+
+        self.due_label = ctk.CTkLabel(stats_bar, text="0 due",
+                                      text_color=self.RED, font=ctk.CTkFont(size=12, weight="bold"))
+        self.due_label.pack(side='left', padx=15)
+
+        self.learned_label = ctk.CTkLabel(stats_bar, text="0 learned",
+                                          text_color=self.GREEN, font=ctk.CTkFont(size=12))
+        self.learned_label.pack(side='left', padx=15)
+
+        # Main card area
+        self.card_frame = ctk.CTkFrame(self, fg_color=self.BG_DARK, corner_radius=0)
+        self.card_frame.pack(fill='both', expand=True, padx=15, pady=10)
+
+        # Rating buttons (always at bottom)
+        self.rating_frame = ctk.CTkFrame(self, fg_color=self.BG_CARD, corner_radius=0)
+        self.rating_frame.pack(fill='x', padx=15, pady=10)
+
+        # Load and show
+        self._refresh_due_cards()
+
+    def _refresh_due_cards(self):
+        """Load due cards and display first one."""
+        due_cards = self.db.get_due_cards()
+
+        if not due_cards:
+            self._show_no_due()
+            return
+
+        self.due_label.configure(text=f"{len(due_cards)} due")
+
+        # Get first due card
+        card_data = due_cards[0]
+        topic = card_data['topic']
+        subject = card_data['subject']
+
+        # Generate question/answer for this topic
+        question, answer = self._generate_flashcard(topic, subject)
+        self.current_card = {
+            'topic': topic,
+            'subject': subject,
+            'question': question,
+            'answer': answer,
+            'interval': card_data['interval'],
+            'ease': card_data['ease_factor'],
+            'repetitions': card_data['repetitions'],
+            'lapses': card_data['lapses'],
+            'next_review': card_data['next_review'],
+        }
+        self.cards_reviewed = 0
+        self._show_card()
+
+    def _generate_flashcard(self, topic, subject):
+        """Generate a question/answer pair from real physics content."""
+        # Pick a random flashcard from physics content
+        cards = self.phys_gen.generate_flashcards(50)
+        if cards:
+            card = random.choice(cards)
+            return card.question, card.answer
+        # Fallback to generic
+        question = f"Explain the concept of {topic}."
+        answer = f"{topic}\n\nA fundamental concept in this subject.\nKey Points:\n  • Core principle: Understand the underlying mechanism\n  • Applications: Used in practical problem-solving\n  • Connections: Links to multiple related topics"
+        return question, answer
+
+    def _show_card(self):
+        """Display the current flashcard."""
+        for w in self.card_frame.winfo_children():
+            w.destroy()
+
+        card = ctk.CTkFrame(self.card_frame, fg_color=self.BG_CARD, corner_radius=16)
+        card.pack(fill='both', expand=True, padx=10, pady=10)
+
+        # Topic and subject badges
+        badge_frame = ctk.CTkFrame(card, fg_color="transparent")
+        badge_frame.pack(fill='x', padx=20, pady=(15, 10))
+
+        subject_badge = ctk.CTkLabel(badge_frame, text=self.current_card['subject'][:20],
+                                     font=ctk.CTkFont(size=11, weight="bold"),
+                                     text_color=self.ACCENT, fg_color=self.BG_DARK,
+                                     corner_radius=8, padx=8, pady=3)
+        subject_badge.pack(side='left', padx=2)
+
+        interval_label = ctk.CTkLabel(badge_frame,
+                                      text=f"Interval: {self._format_interval(self.current_card['interval'])}",
+                                      font=ctk.CTkFont(size=10),
+                                      text_color=self.TEXT_MUTED, fg_color=self.BG_DARK,
+                                      corner_radius=8, padx=8, pady=3)
+        interval_label.pack(side='right', padx=2)
+
+        # Question
+        q_frame = ctk.CTkFrame(card, fg_color=self.BG_DARK, corner_radius=12)
+        q_frame.pack(fill='x', padx=20, pady=10)
+
+        ctk.CTkLabel(q_frame, text="Question:",
+                     font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.ACCENT).pack(anchor='w', padx=10, pady=(8, 2))
+
+        q_text = ctk.CTkLabel(q_frame, text=self.current_card['question'],
+                              font=ctk.CTkFont(size=15, weight="bold"),
+                              text_color=self.TEXT_PRIMARY, anchor='w')
+        q_text.pack(fill='x', padx=15, pady=(0, 8))
+
+        # Flip button
+        self.flip_btn = ctk.CTkButton(q_frame, text="👁 Show Answer",
+                                       font=ctk.CTkFont(size=13),
+                                       fg_color=self.ACCENT,
+                                       hover_color="#6D28D9",
+                                       command=self._show_answer,
+                                       height=35, width=180)
+        self.flip_btn.pack(pady=10)
+
+        # Answer (hidden initially)
+        self.answer_frame = ctk.CTkFrame(card, fg_color=self.BG_DARK, corner_radius=12)
+        self.answer_frame.pack_forget()
+
+        ctk.CTkLabel(self.answer_frame, text="Answer:",
+                     font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.GREEN).pack(anchor='w', padx=10, pady=(8, 2))
+
+        answer_label = ctk.CTkLabel(self.answer_frame, text=self.current_card['answer'],
+                                     font=ctk.CTkFont(size=13),
+                                     text_color=self.TEXT_PRIMARY, anchor='w')
+        answer_label.pack(fill='x', padx=15, pady=(0, 8))
+
+        # Rating buttons
+        self._build_rating_buttons()
+
+    def _show_answer(self):
+        """Reveal the answer and show rating buttons."""
+        self.answer_frame.pack(fill='x', padx=20, pady=(5, 10))
+        self.flip_btn.configure(text="✕ Hide Answer", command=self._hide_answer)
+
+    def _hide_answer(self):
+        """Hide the answer."""
+        self.answer_frame.pack_forget()
+        self.flip_btn.configure(text="👁 Show Answer", command=self._show_answer)
+
+    def _build_rating_buttons(self):
+        """Build the difficulty rating buttons."""
+        for w in self.rating_frame.winfo_children():
+            w.destroy()
+
+        labels = ["Again", "Hard", "Good", "Easy"]
+        colors = [self.RED, self.ORANGE, self.GREEN, self.BLUE]
+        short_labels = ["Again", "Hard", "Good", "Easy"]
+        intervals = [1, 4, 7, 14]
+
+        for i, (label, color, short_label, interval) in enumerate(
+                zip(labels, colors, short_labels, intervals)):
+            btn = ctk.CTkButton(
+                self.rating_frame,
+                text=label,
+                font=ctk.CTkFont(size=12, weight="bold"),
+                fg_color=color,
+                hover_color=self._darker(color),
+                width=80,
+                height=40,
+                command=lambda idx=i: self._rate_card(idx)
+            )
+            btn.pack(side='left', padx=4, pady=5)
+
+            # Show interval hint
+            hint = ctk.CTkLabel(self.rating_frame, text=f"[{interval}d]",
+                                font=ctk.CTkFont(size=9),
+                                text_color=self.TEXT_MUTED)
+            hint.pack(side='left', padx=1)
+
+    def _rate_card(self, rating):
+        """Rate the card and move to next."""
+        quality = [2, 3, 4, 5][rating]  # Sm2 quality: 0-5
+        self.current_card['rating'] = rating
+
+        # Review the card in database
+        self.db.review_flashcard_by_topic(
+            self.current_card['topic'],
+            self.current_card['subject'],
+            quality
+        )
+
+        self.cards_reviewed += 1
+        self.session_streak += 1
+
+        # Show confirmation
+        ratings_text = ["Needs review", "Hard", "Good", "Easy"]
+        next_interval = [0, 4, 7, 14][rating]
+        ctk.CTkButton(
+            self.rating_frame,
+            text=f"✓ {ratings_text[rating]} → {self._format_interval(next_interval)}",
+            font=ctk.CTkFont(size=11),
+            fg_color=self.BG_HOVER,
+            hover_color=self.BG_CARD,
+            width=220,
+            height=35,
+            command=lambda: self._refresh_due_cards()
+        ).pack(side='left', padx=5)
+
+    def _show_no_due(self):
+        """Show when no cards are due."""
+        for w in self.card_frame.winfo_children():
+            w.destroy()
+
+        card = ctk.CTkFrame(self.card_frame, fg_color=self.BG_CARD, corner_radius=16)
+        card.pack(fill='both', expand=True, padx=10, pady=10)
+
+        ctk.CTkLabel(card, text="🎉 All caught up!",
+                     font=ctk.CTkFont(size=24, weight="bold"),
+                     text_color=self.GREEN).pack(pady=(20, 10))
+
+        ctk.CTkLabel(card, text="No flashcards are due for review right now.\n"
+                                "Great job keeping up with your spaced repetition!",
+                     font=ctk.CTkFont(size=13),
+                     text_color=self.TEXT_SECONDARY).pack(pady=10)
+
+        # Show all cards option
+        ctk.CTkButton(card, text="📚 Practice All Cards",
+                      font=ctk.CTkFont(size=13),
+                      fg_color=self.ACCENT,
+                      hover_color="#6D28D9",
+                      command=self._show_all_cards,
+                      height=35, width=200).pack(pady=10)
+
+    def _show_all_cards(self):
+        """Show all cards regardless of due status."""
+        # For demo, just refresh to show available cards
+        due_cards = self.db.get_due_cards()
+        if not due_cards:
+            self._init_default_flashcards()
+
+    def _init_default_flashcards(self):
+        """Create default flashcards from vault topics if none exist."""
+        topics = []
+        for subj_name, subj in self.vault_data.subjects.items():
+            for t in subj.topics:
+                topics.append((subj_name, t.name))
+
+        for subject, topic in topics[:20]:
+            self.db.add_flashcard(topic, subject)
+
+        self._refresh_due_cards()
+
+    def _format_interval(self, interval_days):
+        """Format interval in days or weeks."""
+        if interval_days < 7:
+            return f"{interval_days}d"
+        elif interval_days < 30:
+            w = interval_days // 7
+            return f"{w}w"
+        else:
+            m = interval_days // 30
+            return f"{m}mo"
+
+    def _darker(self, hex_color):
+        """Make a color darker for hover effect."""
+        if hex_color.startswith('#'):
+            hex_color = hex_color[1:]
+            r, g, b = int(hex_color[0:2], 16), int(hex_color[2:4], 16), int(hex_color[4:6], 16)
+            r, g, b = int(r * 0.7), int(g * 0.7), int(b * 0.7)
+            return f"#{r:02x}{g:02x}{b:02x}"
+        return hex_color

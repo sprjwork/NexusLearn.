@@ -1,0 +1,39 @@
+{
+  "description": "YouTube video links for each subject/topic in NexusLearn. Add video IDs (the part after v= in YouTube URLs) here.",
+  "subjects": {
+    "PHY-2048": {
+      "name": "Physics I (Calc)",
+      "videos": [
+        {
+          "topic": "Vectors",
+          "video_id": "dBTkZfN_ZuE",
+          "title": "Intro to Vectors"
+        }
+      ]
+    },
+    "ELEN 312": {
+      "name": "Circuit Analysis I",
+      "videos": []
+    },
+    "MATH 2473": {
+      "name": "Calculus III",
+      "videos": []
+    },
+    "MATH 2474": {
+      "name": "Differential Equations",
+      "videos": []
+    },
+    "PHY 2049": {
+      "name": "Physics II",
+      "videos": []
+    },
+    "ENM": {
+      "name": "Electronics Fundamentals",
+      "videos": []
+    },
+    "EGS 1006C": {
+      "name": "Intro to Engineering (Robotics)",
+      "videos": []
+    }
+  }
+}

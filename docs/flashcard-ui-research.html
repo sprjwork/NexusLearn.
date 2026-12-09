@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flashcard App UI Design Research</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: #0a0b0e;
+    color: #e8eaed;
+    padding: 32px;
+    line-height: 1.5;
+  }
+  h1 {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    background: linear-gradient(135deg, #6366f1, #818cf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle { color: #5f6570; font-size: 13px; margin-bottom: 32px; }
+
+  .section { margin-bottom: 48px; }
+  .section-title {
+    font-size: 18px; font-weight: 600; margin-bottom: 16px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .section-title::before {
+    content: ''; width: 3px; height: 18px; background: #6366f1;
+    border-radius: 2px;
+  }
+
+  /* App Cards */
+  .app-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .app-card {
+    background: #16181d; border-radius: 12px; padding: 20px;
+    border: 1px solid #1e2028;
+  }
+  .app-card h3 { font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+  .app-card .tag {
+    display: inline-block; font-size: 10px; padding: 2px 8px;
+    border-radius: 10px; font-weight: 600; margin-bottom: 8px;
+  }
+  .app-card .tag.dark { background: #0f1014; color: #5f6570; }
+  .app-card .tag.light { background: #1c1b4e; color: #818cf8; }
+  .app-card .tag.mobile { background: #0a2e1a; color: #22c55e; }
+  .app-card .tag.modern { background: #1e2a3a; color: #38bdf8; }
+  .app-card p { font-size: 12px; color: #9aa0ab; margin-bottom: 6px; }
+  .app-card ul { font-size: 12px; color: #9aa0ab; padding-left: 16px; margin-top: 8px; }
+  .app-card li { margin-bottom: 4px; }
+  .app-card .strength { color: #22c55e; font-weight: 600; font-size: 11px; margin-top: 8px; }
+  .app-card .weak { color: #ef4444; font-weight: 600; font-size: 11px; margin-top: 6px; }
+
+  /* Flashcard Demo */
+  .card-demo-area { margin-top: 20px; }
+  .demo-container {
+    background: #0a0b0e; border-radius: 16px; padding: 32px;
+    border: 1px solid #1e2028; margin-bottom: 20px;
+  }
+  .demo-label {
+    font-size: 10px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.5px; margin-bottom: 16px;
+  }
+  .demo-label.good { color: #22c55e; }
+  .demo-label.bad { color: #ef4444; }
+  .demo-label.neutral { color: #5f6570; }
+
+  /* Anki-style card */
+  .anki-card {
+    max-width: 400px; margin: 0 auto; text-align: center;
+  }
+  .anki-card .card-face {
+    background: #ffffff; color: #1a1a1a; border-radius: 4px;
+    padding: 40px 24px; margin-bottom: 16px; min-height: 160px;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center;
+  }
+  .anki-card .card-question {
+    font-size: 18px; font-weight: 600; margin-bottom: 8px;
+  }
+  .anki-card .card-answer {
+    font-size: 14px; color: #555; border-top: 1px solid #ddd;
+    padding-top: 12px; margin-top: 12px; width: 100%;
+  }
+  .anki-card .rating-row {
+    display: flex; gap: 4px; justify-content: center;
+  }
+  .anki-card .rating-btn {
+    background: #e0e0e0; border: 1px solid #ccc; border-radius: 3px;
+    padding: 8px 16px; font-size: 12px; color: #333;
+    min-width: 64px;
+  }
+  .anki-card .rating-btn .interval {
+    font-size: 9px; color: #888; display: block; margin-top: 2px;
+  }
+
+  /* Quizlet-style card */
+  .quizlet-card {
+    max-width: 380px; margin: 0 auto; position: relative;
+  }
+  .quizlet-progress {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px; font-size: 11px; color: #5f6570;
+  }
+  .quizlet-progress .thin-bar {
+    flex: 1; height: 3px; background: #1e2028; border-radius: 2px;
+    margin: 0 12px; overflow: hidden;
+  }
+  .quizlet-progress .thin-bar .fill {
+    height: 100%; width: 33%; background: #6366f1; border-radius: 2px;
+  }
+  .quizlet-flashcard {
+    background: #16181d; border-radius: 12px; padding: 48px 32px;
+    text-align: center; cursor: pointer; border: 1px solid #1e2028;
+    transition: transform 0.3s; position: relative; min-height: 200px;
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center;
+    transform-style: preserve-3d;
+  }
+  .quizlet-flashcard:hover { border-color: #2a2e3a; }
+  .quizlet-flashcard .term {
+    font-size: 20px; font-weight: 700; color: #e8eaed; margin-bottom: 12px;
+  }
+  .quizlet-flashcard .definition {
+    font-size: 14px; color: #9aa0ab; line-height: 1.6;
+  }
+  .quizlet-flashcard .tap-hint {
+    position: absolute; bottom: 12px; font-size: 10px;
+    color: #5f6570;
+  }
+  .quizlet-flashcard .edge-tabs {
+    position: absolute; top: 0; bottom: 0; width: 4px;
+  }
+  .quizlet-flashcard .edge-tabs.left { left: 0; border-radius: 12px 0 0 12px; }
+  .quizlet-flashcard .edge-tabs.right { right: 0; border-radius: 0 12px 12px 0; }
+  .quizlet-flashcard .edge-tabs.orange { background: #eab308; }
+  .quizlet-flashcard .edge-tabs.green { background: #22c55e; }
+
+  .quizlet-rating {
+    display: flex; gap: 8px; justify-content: center; margin-top: 16px;
+  }
+  .quizlet-rating .rate-btn {
+    padding: 10px 20px; border-radius: 20px; font-size: 13px;
+    font-weight: 600; border: none; cursor: pointer; color: #fff;
+  }
+  .quizlet-rating .rate-btn.again { background: #dc2626; }
+  .quizlet-rating .rate-btn.hard { background: #d97706; }
+  .quizlet-rating .rate-btn.good { background: #16a34a; }
+  .quizlet-rating .rate-btn.easy { background: #2563eb; }
+
+  /* Brainscape 1-5 */
+  .brainscape-card {
+    max-width: 400px; margin: 0 auto; text-align: center;
+  }
+  .brainscape-card .bc-question {
+    font-size: 18px; font-weight: 600; color: #e8eaed;
+    margin-bottom: 20px; padding: 20px; background: #16181d;
+    border-radius: 10px; border: 1px solid #1e2028;
+  }
+  .brainscape-card .bc-answer {
+    font-size: 14px; color: #9aa0ab; margin-bottom: 24px;
+    padding: 16px; background: #0a2e1a; border-radius: 8px;
+    color: #22c55e; font-weight: 500;
+  }
+  .brainscape-card .bc-rating {
+    display: flex; gap: 6px; justify-content: center;
+  }
+  .brainscape-card .bc-btn {
+    width: 44px; height: 44px; border-radius: 8px; border: 1px solid #1e2028;
+    background: #16181d; color: #e8eaed; font-size: 16px;
+    font-weight: 700; cursor: pointer; display: flex;
+    align-items: center; justify-content: center;
+  }
+  .brainscape-card .bc-btn.active { background: #6366f1; border-color: #6366f1; }
+  .brainscape-card .bc-label {
+    font-size: 10px; color: #5f6570; margin-top: 8px;
+  }
+
+  /* Before/After */
+  .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .comparison .col { background: #16181d; border-radius: 10px; padding: 16px; border: 1px solid #1e2028; }
+  .comparison .col .lbl { font-size: 10px; font-weight: 600; text-transform: uppercase; margin-bottom: 12px; }
+  .comparison .col .lbl.bad { color: #ef4444; }
+  .comparison .col .lbl.good { color: #22c55e; }
+
+  .old-flashcard {
+    background: #0E1117; border-radius: 8px; padding: 24px;
+    border: 1px solid #1F2335; text-align: center;
+  }
+  .old-flashcard .q { font-size: 14px; color: #e8eaed; margin-bottom: 12px; }
+  .old-flashcard .a { font-size: 12px; color: #9aa0ab; background: #161B27;
+    padding: 12px; border-radius: 6px; border: 1px solid #1F2335; }
+  .old-flashcard .btns { margin-top: 12px; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  .old-flashcard .ob { padding: 6px 12px; font-size: 11px; border-radius: 4px; border: 1px solid #1F2335;
+    background: #161B27; color: #9aa0ab; }
+  .old-flashcard .ob.a1 { color: #ef4444; border-color: #3d1f1f; }
+  .old-flashcard .ob.a2 { color: #eab308; border-color: #3d3a1f; }
+  .old-flashcard .ob.a3 { color: #22c55e; border-color: #1f3d2a; }
+  .old-flashcard .ob.a4 { color: #3b82f6; border-color: #1f2d3d; }
+
+  .new-flashcard {
+    background: #0a0b0e; border-radius: 16px; padding: 32px;
+    text-align: center; border: 1px solid #1e2028;
+  }
+  .new-flashcard .progress-bar {
+    height: 3px; background: #1e2028; border-radius: 2px;
+    margin-bottom: 20px; overflow: hidden;
+  }
+  .new-flashcard .progress-bar .fill { height: 100%; width: 40%; background: #6366f1; border-radius: 2px; }
+  .new-flashcard .fc-label { font-size: 10px; color: #5f6570; margin-bottom: 12px; }
+  .new-flashcard .fc-card {
+    background: #16181d; border-radius: 12px; padding: 36px 24px;
+    border: 1px solid #1e2028; margin-bottom: 16px;
+  }
+  .new-flashcard .fc-question { font-size: 22px; font-weight: 700; color: #e8eaed; margin-bottom: 8px; }
+  .new-flashcard .fc-answer { font-size: 15px; color: #9aa0ab; }
+  .new-flashcard .fc-btns { display: flex; gap: 8px; justify-content: center; }
+  .new-flashcard .fc-btn {
+    padding: 10px 20px; border-radius: 20px; font-size: 13px;
+    font-weight: 600; border: none; cursor: pointer; color: #fff;
+  }
+  .new-flashcard .fc-btn.a1 { background: #dc2626; }
+  .new-flashcard .fc-btn.a2 { background: #d97706; }
+  .new-flashcard .fc-btn.a3 { background: #16a34a; }
+  .new-flashcard .fc-btn.a4 { background: #2563eb; }
+
+  /* Principles */
+  .principle-list { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+  .principle {
+    background: #16181d; border-radius: 10px; padding: 16px;
+    border: 1px solid #1e2028;
+  }
+  .principle h4 { font-size: 14px; font-weight: 600; margin-bottom: 4px; color: #e8eaed; }
+  .principle p { font-size: 12px; color: #9aa0ab; line-height: 1.6; }
+  .principle .apps { font-size: 10px; color: #6366f1; font-weight: 600; margin-top: 6px; }
+
+  /* Rating comparison */
+  .rating-compare { margin-top: 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .rating-item {
+    background: #16181d; border-radius: 8px; padding: 14px;
+    border: 1px solid #1e2028; text-align: center;
+  }
+  .rating-item h5 { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .rating-item .system { font-size: 10px; color: #5f6570; margin-bottom: 8px; }
+  .rating-item .btns { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; }
+  .rating-item .rb { padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+
+  .table-wrap { overflow-x: auto; margin-top: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; padding: 8px 12px; background: #16181d; color: #5f6570;
+    font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 8px 12px; border-bottom: 1px solid #1e2028; color: #9aa0ab; }
+  tr:last-child td { border-bottom: none; }
+
+  .key { color: #22c55e; }
+  .warn { color: #eab308; }
+  .danger { color: #ef4444; }
+</style>
+</head>
+<body>
+
+<h1>Flashcard App UI Design Research</h1>
+<p class="subtitle">Anki · Quizlet · Brainscape · AnkiMobile · SpaceRep — how they design their flashcard interfaces</p>
+
+<!-- App Overview -->
+<div class="section">
+  <div class="section-title">The Apps</div>
+  <div class="app-grid">
+
+    <div class="app-card">
+      <h3>Anki</h3>
+      <span class="tag dark">Desktop · Open Source</span>
+      <p>The OG spaced repetition app (2006). Rationed color: blue=new, red=learning, green=review. Qt-style chrome, one white card, four rating buttons.</p>
+      <div class="strength">✓ Distraction-free by design</div>
+      <div class="strength">✓ "Show consequence before you choose" — intervals above buttons</div>
+      <div class="weak">✗ Feels dated, uninviting to new users</div>
+      <div class="weak">✗ Steep learning curve, unintuitive</div>
+    </div>
+
+    <div class="app-card">
+      <h3>Quizlet</h3>
+      <span class="tag light">Web/Mobile · Commercial</span>
+      <p>Purple-blue brand on white. 600ms 3D flip animation. Swipe gestures (right=know, left=unknown). Progress bar + count. Thin, elegant UI.</p>
+      <div class="strength">✓ Flip animation is the emotional core</div>
+      <div class="strength">✓ "Show, don't tell" onboarding</div>
+      <div class="weak">✗ Many features behind paywall</div>
+      <div class="weak">✗ Can feel dense with too many modes</div>
+    </div>
+
+    <div class="app-card">
+      <h3>Brainscape</h3>
+      <span class="tag mobile">Web/Mobile · Commercial</span>
+      <p>1-5 confidence scale (not 4 ratings). Clean, mobile-first. Confidence-based repetition. Progressive disclosure of settings.</p>
+      <div class="strength">✓ 1-5 scale is simpler than Anki's 4 buttons</div>
+      <div class="strength">✓ Clean, modern, mobile-first</div>
+      <div class="weak">✗ Less precise than SM-2/FSRS</div>
+      <div class="weak">✗ Clunky with large decks</div>
+    </div>
+
+    <div class="app-card">
+      <h3>AnkiMobile (iOS)</h3>
+      <span class="tag dark">iOS · Paid</span>
+      <p>Native iOS feel. Recent redesign removed dark bar styles, changed top bar to slim flat bar. Card background reaches top of screen.</p>
+      <div class="strength">✓ Native platform feel</div>
+      <div class="weak">✗ Recent changes widely criticized</div>
+      <div class="weak">✗ "For this price, feels clunky"</div>
+    </div>
+
+    <div class="app-card">
+      <h3>SpaceRep</h3>
+      <span class="tag modern">Modern SRS · 2025</span>
+      <p>Modern SRS built from scratch. Minimalism is king: card + reveal + rate. That's it. Smart defaults, progressive disclosure.</p>
+      <div class="strength">✓ Minimal, modern, intuitive</div>
+      <div class="strength">✓ Works out of the box</div>
+      <div class="weak">✗ Newer, less proven algorithm</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Rating Systems Comparison -->
+<div class="section">
+  <div class="section-title">Rating Systems Compared</div>
+  <div class="rating-compare">
+    <div class="rating-item">
+      <h5>Anki System</h5>
+      <div class="system">4 ratings + interval hint</div>
+      <div class="btns">
+        <span class="rb" style="background:#3d1f1f; color:#ef4444;">Again</span>
+        <span class="rb" style="background:#3d3a1f; color:#eab308;">Hard</span>
+        <span class="rb" style="background:#1f3d2a; color:#22c55e;">Good</span>
+        <span class="rb" style="background:#1f2d3d; color:#3b82f6;">Easy</span>
+      </div>
+      <p style="font-size:10px; color:#5f6570; margin-top:8px;">Shows next interval above each button</p>
+    </div>
+    <div class="rating-item">
+      <h5>Quizlet System</h5>
+      <div class="system">3 ratings (review mode)</div>
+      <div class="btns">
+        <span class="rb" style="background:#3d1f1f; color:#ef4444;">Again</span>
+        <span class="rb" style="background:#1f3d2a; color:#22c55e;">Good</span>
+        <span class="rb" style="background:#1f2d3d; color:#3b82f6;">Easy</span>
+      </div>
+      <p style="font-size:10px; color:#5f6570; margin-top:8px;">Simpler — no "Hard" option</p>
+    </div>
+    <div class="rating-item">
+      <h5>Brainscape System</h5>
+      <div class="system">1–5 Confidence scale</div>
+      <div class="btns">
+        <span class="rb" style="background:#3d1f1f; color:#ef4444;">1</span>
+        <span class="rb" style="background:#4d3a1f; color:#eab308;">2</span>
+        <span class="rb" style="background:#3d4d1f; color:#a3c85e;">3</span>
+        <span class="rb" style="background:#1f3d2a; color:#22c55e;">4</span>
+        <span class="rb" style="background:#1f2d3d; color:#3b82f6;">5</span>
+      </div>
+      <p style="font-size:10px; color:#5f6570; margin-top:8px;">How confident were you? 1-5</p>
+    </div>
+    <div class="rating-item">
+      <h5>Quizlet Learn</h5>
+      <div class="system">Binary (multiple choice)</div>
+      <div class="btns">
+        <span class="rb" style="background:#1f3d2a; color:#22c55e;">✓ Know</span>
+        <span class="rb" style="background:#3d3a1f; color:#eab308;">↻ Still Learning</span>
+      </div>
+      <p style="font-size:10px; color:#5f6570; margin-top:8px;">Fastest — pick the right answer</p>
+    </div>
+  </div>
+</div>
+
+<!-- Card Demos -->
+<div class="section">
+  <div class="section-title">Flashcard Interface Demos</div>
+
+  <div class="demo-container">
+    <div class="demo-label bad">Before — NexusLearn (current)</div>
+    <div class="old-flashcard">
+      <div class="q">What is Newton's Second Law?</div>
+      <div class="a">F = ma (Force = mass × acceleration)</div>
+      <div style="font-size:10px; color:#5f6570; margin:12px 0;">Session: 12/12/2025 · Chapter 3</div>
+      <div class="btns">
+        <span class="ob a1">Again</span>
+        <span class="ob a2">Hard</span>
+        <span class="ob a3">Good</span>
+        <span class="ob a4">Easy</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo-container">
+    <div class="demo-label good">After — Inspired by Quizlet/Anki</div>
+    <div class="new-flashcard">
+      <div class="progress-bar"><div class="fill"></div></div>
+      <div class="fc-label">3 of 8 · 12:45 remaining</div>
+      <div class="fc-card">
+        <div class="fc-question">What is Newton's Second Law?</div>
+        <div class="fc-answer">F = ma — Force equals mass times acceleration</div>
+      </div>
+      <div class="fc-btns">
+        <span class="fc-btn a1">Again<br><span style="font-size:9px; opacity:0.7;">2 min</span></span>
+        <span class="fc-btn a2">Hard<br><span style="font-size:9px; opacity:0.7;">3d</span></span>
+        <span class="fc-btn a3">Good<br><span style="font-size:9px; opacity:0.7;">7d</span></span>
+        <span class="fc-btn a4">Easy<br><span style="font-size:9px; opacity:0.7;">14d</span></span>
+      </div>
+      <p style="font-size:10px; color:#5f6570; margin-top:12px;">Space=flip · 1=Again · 2=Hard · 3=Good · 4=Easy</p>
+    </div>
+  </div>
+
+  <!-- Anki style -->
+  <div class="demo-container">
+    <div class="demo-label neutral">Anki-Style: Interval Preview</div>
+    <div class="anki-card">
+      <div class="card-face">
+        <div class="card-question">What does F = ma represent?</div>
+        <div class="card-answer">Newton's Second Law of Motion — Force equals mass times acceleration</div>
+      </div>
+      <div class="rating-row">
+        <div class="rating-btn">Again<span class="interval">~1m</span></div>
+        <div class="rating-btn">Hard<span class="interval">4m</span></div>
+        <div class="rating-btn">Good<span class="interval">10m</span></div>
+        <div class="rating-btn">Easy<span class="interval">2d</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quizlet style -->
+  <div class="demo-container">
+    <div class="demo-label neutral">Quizlet-Style: Edge Tabs + Progress</div>
+    <div class="quizlet-card">
+      <div class="quizlet-progress">
+        <span>3 / 8</span>
+        <div class="thin-bar"><div class="fill"></div></div>
+        <span>~12m</span>
+      </div>
+      <div class="quizlet-flashcard">
+        <div class="edge-tabs left orange"></div>
+        <div class="edge-tabs right green"></div>
+        <div class="term">What does F = ma represent?</div>
+        <div class="definition">Newton's Second Law of Motion — Force equals mass times acceleration</div>
+        <div class="tap-hint">tap to flip</div>
+      </div>
+      <div class="quizlet-rating">
+        <span class="rate-btn again">Again</span>
+        <span class="rate-btn hard">Hard</span>
+        <span class="rate-btn good">Good</span>
+        <span class="rate-btn easy">Easy</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Brainscape style -->
+  <div class="demo-container">
+    <div class="demo-label neutral">Brainscape-Style: 1–5 Confidence</div>
+    <div class="brainscape-card">
+      <div class="bc-question">What does F = ma represent?</div>
+      <div class="bc-answer">✓ Newton's Second Law of Motion</div>
+      <div style="font-size:12px; color:#5f6570; margin-bottom:12px;">How well did you know this?</div>
+      <div class="bc-rating">
+        <div class="bc-btn">1</div>
+        <div class="bc-btn">2</div>
+        <div class="bc-btn active">3</div>
+        <div class="bc-btn">4</div>
+        <div class="bc-btn">5</div>
+      </div>
+      <div class="bc-label">Not at all · · · · Totally</div>
+    </div>
+  </div>
+</div>
+
+<!-- Key Principles -->
+<div class="section">
+  <div class="section-title">Flashcard UI Design Principles</div>
+  <div class="principle-list">
+
+    <div class="principle">
+      <h4>1. Card-First, Full Screen</h4>
+      <p>During study mode, the card IS the entire screen. No sidebars, no headers, no extra chrome. The card is center stage with generous padding and large text. The user's attention should not be divided.</p>
+      <div class="apps">Used by: All top apps</div>
+    </div>
+
+    <div class="principle">
+      <h4>2. The Flip is Emotional (600ms 3D)</h4>
+      <p>Quizlet's 600ms 3D rotateY flip is the single most important interaction in flashcard design. It creates tactile reality (feels like a real card), a pacing mechanism (gives time to prepare mentally), anticipation (what's on the other side?), and satisfaction (clean snap).</p>
+      <div class="apps">Used by: Quizlet (gold standard)</div>
+    </div>
+
+    <div class="principle">
+      <h4>3. Progressive Disclosure for Ratings</h4>
+      <p>First reveal: just "Show Answer". After reveal: rating buttons appear with context. Never show all options upfront. Don't make users choose mode, difficulty, and rating all at once.</p>
+      <div class="apps">Used by: Quizlet, Brainscape</div>
+    </div>
+
+    <div class="principle">
+      <h4>4. Progress Is Invisible Until Needed</h4>
+      <p>Thin progress bar (not chunky), small count indicator (8/24), edge tabs for quick reference. Never let progress UI compete with card content.</p>
+      <div class="apps">Used by: Quizlet (edge tabs + thin bar)</div>
+    </div>
+
+    <div class="principle">
+      <h4>5. Keyboard/Gesture Support</h4>
+      <p>Space = flip (universal standard), arrow keys = navigate/rate, swipe = rate on mobile. Makes study sessions feel fluid and uninterrupted. Power users will never touch the mouse.</p>
+      <div class="apps">Used by: Quizlet, Anki (desktop)</div>
+    </div>
+
+    <div class="principle">
+      <h4>6. Show Consequence Before Choice</h4>
+      <p>Anki's 4-button row prints the next interval above each button. You see what happens before you click. This turns every grade into an informed decision.</p>
+      <div class="apps">Used by: Anki (defining pattern)</div>
+    </div>
+
+    <div class="principle">
+      <h4>7. Minimal Chrome During Review</h4>
+      <p>Review screen should have only: the card (front or back), a reveal button (or tap-to-flip), rating buttons (after reveal), and a subtle progress indicator. Everything else lives outside review.</p>
+      <div class="apps">Used by: All top apps</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- What This Means for NexusLearn -->
+<div class="section">
+  <div class="section-title">What This Means for NexusLearn</div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Aspect</th>
+          <th>NexusLearn (Now)</th>
+          <th>Target (Best-in-Class)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Card size</strong></td>
+          <td>Fills content area, tight padding</td>
+          <td class="key">Centered, generous padding, 22px question text</td>
+        </tr>
+        <tr>
+          <td><strong>Flip animation</strong></td>
+          <td>None (hide/show)</td>
+          <td class="key">600ms 3D rotateY (Quizlet)</td>
+        </tr>
+        <tr>
+          <td><strong>Rating buttons</strong></td>
+          <td>Inline, mixed colors, no intervals</td>
+          <td class="key">Pill-shaped, color-coded, interval above</td>
+        </tr>
+        <tr>
+          <td><strong>Progress</strong></td>
+          <td>Date label at top</td>
+          <td class="key">Thin progress bar + "3/8" count</td>
+        </tr>
+        <tr>
+          <td><strong>Keyboard support</strong></td>
+          <td>None</td>
+          <td class="key">Space=flip, 1-4=rate</td>
+        </tr>
+        <tr>
+          <td><strong>Context UI</strong></td>
+          <td>Top bar with mode/difficulty selectors</td>
+          <td class="key">Clean card-only, settings hidden</td>
+        </tr>
+        <tr>
+          <td><strong>Edge indicators</strong></td>
+          <td>None</td>
+          <td class="key">Orange/green edge tabs (Quizlet)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+</body>
+</html>

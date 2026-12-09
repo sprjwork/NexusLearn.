@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NexusLearn UI Design Research</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: #0a0b0e;
+    color: #e8eaed;
+    padding: 32px;
+    line-height: 1.5;
+  }
+  h1 {
+    font-size: 32px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    background: linear-gradient(135deg, #6366f1, #818cf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle {
+    color: #5f6570;
+    font-size: 14px;
+    margin-bottom: 32px;
+  }
+  .section {
+    margin-bottom: 48px;
+  }
+  .section-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 16px;
+    color: #e8eaed;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-title::before {
+    content: '';
+    width: 3px;
+    height: 18px;
+    background: #6366f1;
+    border-radius: 2px;
+  }
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    background: #16181d;
+    border-radius: 12px;
+    padding: 20px;
+    border: 1px solid #1e2028;
+  }
+  .card h3 {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .card .source {
+    font-size: 11px;
+    color: #6366f1;
+    margin-bottom: 12px;
+    font-weight: 500;
+  }
+  .card p {
+    font-size: 13px;
+    color: #9aa0ab;
+    line-height: 1.6;
+  }
+  .card .principle {
+    font-size: 13px;
+    color: #e8eaed;
+    font-weight: 500;
+    margin-bottom: 8px;
+    font-style: italic;
+  }
+
+  /* Color Palette Section */
+  .palette {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .color-swatch {
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #1e2028;
+  }
+  .color-swatch .swatch {
+    height: 48px;
+  }
+  .color-swatch .info {
+    padding: 6px 8px;
+    background: #16181d;
+  }
+  .color-swatch .name {
+    font-size: 10px;
+    color: #5f6570;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .color-swatch .hex {
+    font-size: 11px;
+    color: #9aa0ab;
+    font-family: 'SF Mono', 'Consolas', monospace;
+  }
+
+  /* Surface Depth Section */
+  .depth-demo {
+    display: flex;
+    gap: 24px;
+    margin-top: 16px;
+    align-items: flex-end;
+  }
+  .depth-tier {
+    flex: 1;
+    padding: 16px;
+    border-radius: 12px;
+  }
+  .depth-tier .tier-label {
+    font-size: 11px;
+    color: #5f6570;
+    margin-bottom: 8px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .depth-tier .tier-example {
+    background: #0f1014;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    color: #9aa0ab;
+  }
+  .depth-tier .tier-example .item {
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    background: #16181d;
+    color: #e8eaed;
+  }
+  .depth-tier .tier-example .item.active {
+    background: #1c1f26;
+    color: #6366f1;
+  }
+  .depth-tier:nth-child(1) { background: #0f1014; }
+  .depth-tier:nth-child(2) { background: #16181d; }
+  .depth-tier:nth-child(3) { background: #1c1f26; }
+
+  /* Typography Section */
+  .type-scale {
+    margin-top: 16px;
+  }
+  .type-row {
+    display: flex;
+    align-items: baseline;
+    padding: 8px 0;
+    border-bottom: 1px solid #1e2028;
+    gap: 24px;
+  }
+  .type-row:last-child { border-bottom: none; }
+  .type-label {
+    min-width: 140px;
+    font-size: 11px;
+    color: #5f6570;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .type-example {
+    flex: 1;
+  }
+  .type-meta {
+    min-width: 100px;
+    font-size: 11px;
+    color: #5f6570;
+    font-family: 'SF Mono', 'Consolas', monospace;
+    text-align: right;
+  }
+
+  /* UI Pattern Section */
+  .pattern-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .pattern {
+    background: #16181d;
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid #1e2028;
+    position: relative;
+    overflow: hidden;
+  }
+  .pattern h4 {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 12px;
+    color: #e8eaed;
+  }
+  .pattern .pattern-desc {
+    font-size: 11px;
+    color: #9aa0ab;
+    line-height: 1.5;
+    margin-bottom: 12px;
+  }
+
+  /* Pattern demos */
+  .demo-sidebar {
+    display: flex;
+    height: 140px;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid #1e2028;
+  }
+  .demo-sidebar .sb-sidebar {
+    width: 60px;
+    background: #0f1014;
+    padding: 8px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .demo-sidebar .sb-item {
+    width: 48px;
+    height: 32px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    opacity: 0.4;
+  }
+  .demo-sidebar .sb-item.active {
+    background: #1c1f26;
+    opacity: 1;
+  }
+  .demo-sidebar .sb-content {
+    flex: 1;
+    background: #0a0b0e;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .demo-sidebar .sb-line {
+    height: 8px;
+    background: #16181d;
+    border-radius: 4px;
+  }
+  .demo-sidebar .sb-line.short { width: 60%; }
+  .demo-sidebar .sb-line.medium { width: 80%; }
+
+  .demo-capsule-nav {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    padding: 8px;
+    background: #0a0b0e;
+    border-radius: 8px;
+    margin-bottom: 8px;
+  }
+  .demo-capsule {
+    padding: 4px 12px;
+    border-radius: 16px;
+    font-size: 11px;
+    color: #9aa0ab;
+    background: transparent;
+  }
+  .demo-capsule.active {
+    background: #6366f1;
+    color: white;
+    font-weight: 500;
+  }
+  .demo-capsule:hover {
+    background: #1c1f26;
+  }
+
+  .demo-progress-dots {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .demo-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  .demo-dot.green { background: #22c55e; }
+  .demo-dot.yellow { background: #eab308; }
+  .demo-dot.red { background: #ef4444; }
+  .demo-dot.muted { background: #5f6570; }
+  .demo-dot-line {
+    height: 1px;
+    flex: 1;
+    background: #1e2028;
+  }
+
+  .demo-card-minimal {
+    background: #0a0b0e;
+    padding: 16px;
+    border-radius: 8px;
+  }
+  .demo-card {
+    background: #16181d;
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 6px;
+  }
+  .demo-card:last-child { margin-bottom: 0; }
+  .demo-card .card-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .demo-card .card-title {
+    font-size: 12px;
+    color: #e8eaed;
+    font-weight: 500;
+  }
+  .demo-card .card-badge {
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .demo-card .card-badge.green { background: #0a2e1a; color: #22c55e; }
+  .demo-card .card-badge.yellow { background: #2e2a0a; color: #eab308; }
+  .demo-card .card-badge.red { background: #2e0a0a; color: #ef4444; }
+
+  /* Priority Matrix */
+  .priority-matrix {
+    margin-top: 16px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .priority-card {
+    background: #16181d;
+    border-radius: 10px;
+    padding: 16px;
+    border-left: 3px solid;
+  }
+  .priority-card.p0 { border-left-color: #ef4444; }
+  .priority-card.p1 { border-left-color: #eab308; }
+  .priority-card.p2 { border-left-color: #3b82f6; }
+  .priority-card.p3 { border-left-color: #22c55e; }
+  .priority-card.p4 { border-left-color: #5f6570; }
+  .priority-card h4 {
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .priority-card .p-meta {
+    font-size: 10px;
+    color: #5f6570;
+    margin-bottom: 6px;
+  }
+  .priority-card p {
+    font-size: 11px;
+    color: #9aa0ab;
+    line-height: 1.5;
+  }
+
+  /* Before/After comparison */
+  .comparison {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .comparison .before, .comparison .after {
+    background: #16181d;
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid #1e2028;
+  }
+  .comparison .label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+  .comparison .before .label { color: #ef4444; }
+  .comparison .after .label { color: #22c55e; }
+
+  /* Key stats row demo */
+  .demo-stats {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .demo-stat {
+    flex: 1;
+    background: #16181d;
+    border-radius: 8px;
+    padding: 12px;
+    text-align: center;
+    border: 1px solid #1e2028;
+  }
+  .demo-stat.no-border {
+    border: none;
+    background: #0f1014;
+  }
+  .demo-stat .stat-value {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 2px;
+  }
+  .demo-stat .stat-label {
+    font-size: 10px;
+    color: #5f6570;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+  }
+
+  /* Course card demos */
+  .demo-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .demo-course-card {
+    padding: 12px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .demo-course-card.with-border {
+    background: #16181d;
+    border: 1px solid #1e2028;
+  }
+  .demo-course-card.no-border {
+    background: #0f1014;
+  }
+  .demo-course-card .course-info {
+    flex: 1;
+  }
+  .demo-course-card .course-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: #e8eaed;
+    margin-bottom: 2px;
+  }
+  .demo-course-card .course-desc {
+    font-size: 10px;
+    color: #5f6570;
+  }
+  .demo-course-card .course-pct {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 12px;
+  }
+  .demo-course-card .course-pct.green { background: #0a2e1a; color: #22c55e; }
+  .demo-course-card .course-pct.yellow { background: #2e2a0a; color: #eab308; }
+  .demo-course-card .course-pct.purple { background: #1c1b4e; color: #818cf8; }
+
+  .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .tag.low { background: #0a2e1a; color: #22c55e; }
+  .tag.medium { background: #1c1b4e; color: #818cf8; }
+</style>
+</head>
+<body>
+
+<h1>NexusLearn UI Design Research</h1>
+<p class="subtitle">Design patterns from Linear, Obsidian, Notion, Discord, VS Code, and Anki — adapted for educational software</p>
+
+<!-- Color Palette -->
+<div class="section">
+  <div class="section-title">Unified Design Tokens</div>
+  <p style="font-size: 13px; color: #9aa0ab; margin-bottom: 12px;">One accent color. Three surface depths. Status colors only for progress indicators.</p>
+  <div class="palette">
+    <div class="color-swatch"><div class="swatch" style="background:#0a0b0e"></div><div class="info"><div class="name">App BG</div><div class="hex">#0a0b0e</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#0f1014"></div><div class="info"><div class="name">Sidebar</div><div class="hex">#0f1014</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#16181d"></div><div class="info"><div class="name">Surface</div><div class="hex">#16181d</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#1c1f26"></div><div class="info"><div class="name">Hover</div><div class="hex">#1c1f26</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#1e2028"></div><div class="info"><div class="name">Border</div><div class="hex">#1e2028</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#e8eaed"></div><div class="info"><div class="name">Primary</div><div class="hex">#e8eaed</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#9aa0ab"></div><div class="info"><div class="name">Secondary</div><div class="hex">#9aa0ab</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#5f6570"></div><div class="info"><div class="name">Muted</div><div class="hex">#5f6570</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#6366f1"></div><div class="info"><div class="name">Accent</div><div class="hex">#6366f1</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#22c55e"></div><div class="info"><div class="name">Success</div><div class="hex">#22c55e</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#eab308"></div><div class="info"><div class="name">Warning</div><div class="hex">#eab308</div></div></div>
+    <div class="color-swatch"><div class="swatch" style="background:#ef4444"></div><div class="info"><div class="name">Error</div><div class="hex">#ef4444</div></div></div>
+  </div>
+</div>
+
+<!-- Surface Depth -->
+<div class="section">
+  <div class="section-title">Three-Tier Surface Depth</div>
+  <p style="font-size: 13px; color: #9aa0ab; margin-bottom: 12px;">Depth via color difference, not borders. Sidebar darkest, content lightest.</p>
+  <div class="depth-demo">
+    <div class="depth-tier">
+      <div class="tier-label">Tier 0 — Sidebar (#0f1014)</div>
+      <div class="tier-example">
+        <div class="item active">📊 Dashboard</div>
+        <div class="item">📚 Physics</div>
+        <div class="item">📐 Math</div>
+        <div class="item">🃏 Flashcards</div>
+        <div class="item">📝 Quiz</div>
+      </div>
+    </div>
+    <div class="depth-tier">
+      <div class="tier-label">Tier 1 — Content (#0a0b0e)</div>
+      <div class="tier-example" style="background:#0a0b0e;">
+        <div style="font-size:11px; color:#e8eaed; margin-bottom:6px;">Welcome back, Sepehr</div>
+        <div style="font-size:10px; color:#5f6570;">4 courses · 67% average mastery</div>
+        <div style="height:1px; background:#1e2028; margin:8px 0;"></div>
+        <div style="font-size:10px; color:#9aa0ab;">Recent: Linear Design System</div>
+      </div>
+    </div>
+    <div class="depth-tier">
+      <div class="tier-label">Tier 2 — Cards (#16181d)</div>
+      <div class="tier-example" style="background:#16181d;">
+        <div style="font-size:10px; color:#e8eaed; margin-bottom:4px;">Course Card</div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:9px; color:#5f6570;">PHY-2048</span>
+          <span style="font-size:9px; color:#22c55e;">78%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Typography -->
+<div class="section">
+  <div class="section-title">Typography Scale</div>
+  <div class="type-scale">
+    <div class="type-row">
+      <span class="type-label">Page Title</span>
+      <span class="type-example" style="font-size:24px; font-weight:700; color:#e8eaed;">NexusLearn</span>
+      <span class="type-meta">24px / Bold</span>
+    </div>
+    <div class="type-row">
+      <span class="type-label">Section Header</span>
+      <span class="type-example" style="font-size:15px; font-weight:500; color:#e8eaed;">Courses</span>
+      <span class="type-meta">15px / Medium</span>
+    </div>
+    <div class="type-row">
+      <span class="type-label">Card Title</span>
+      <span class="type-example" style="font-size:14px; font-weight:500; color:#e8eaed;">Physics 2048 — Mechanics</span>
+      <span class="type-meta">14px / Medium</span>
+    </div>
+    <div class="type-row">
+      <span class="type-label">Body Text</span>
+      <span class="type-example" style="font-size:13px; font-weight:400; color:#e8eaed;">Your learning dashboard with progress tracking.</span>
+      <span class="type-meta">13px / Regular</span>
+    </div>
+    <div class="type-row">
+      <span class="type-label">Secondary Text</span>
+      <span class="type-example" style="font-size:12px; font-weight:400; color:#9aa0ab;">4 courses · 67% average mastery</span>
+      <span class="type-meta">12px / Regular</span>
+    </div>
+    <div class="type-row">
+      <span class="type-label">Label / Hint</span>
+      <span class="type-example" style="font-size:10px; font-weight:400; color:#5f6570;">LAST REVIEWED 2 HOURS AGO</span>
+      <span class="type-meta">10px / Regular</span>
+    </div>
+  </div>
+</div>
+
+<!-- UI Patterns -->
+<div class="section">
+  <div class="section-title">Key UI Patterns to Adopt</div>
+  <div class="pattern-grid">
+
+    <div class="pattern">
+      <h4>Pattern 1: Quiet Chrome</h4>
+      <p class="pattern-desc">Sidebar recedes via darker color, not borders. Main content takes precedence.</p>
+      <div class="demo-sidebar">
+        <div class="sb-sidebar">
+          <div class="sb-item active">📊</div>
+          <div class="sb-item">📚</div>
+          <div class="sb-item">📐</div>
+          <div class="sb-item">🃏</div>
+          <div class="sb-item">📝</div>
+        </div>
+        <div class="sb-content">
+          <div class="sb-line"></div>
+          <div class="sb-line short"></div>
+          <div class="sb-line medium"></div>
+          <div style="flex:1;"></div>
+          <div class="sb-line short"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pattern">
+      <h4>Pattern 2: Capsule Navigation</h4>
+      <p class="pattern-desc">Active view is a small pill, not a full-height highlight. Like Linear's tabs.</p>
+      <div class="demo-capsule-nav">
+        <div class="demo-capsule">Overview</div>
+        <div class="demo-capsule active">Dashboard</div>
+        <div class="demo-capsule">Subjects</div>
+        <div class="demo-capsule">Progress</div>
+      </div>
+    </div>
+
+    <div class="pattern">
+      <h4>Pattern 3: Progress as Color</h4>
+      <p class="pattern-desc">Mastery shown as colored dots/badges. No percentages on every item.</p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:11px; color:#e8eaed; min-width:80px;">Mechanics</span>
+          <div class="demo-dot-line"></div>
+          <div class="demo-dot green"></div>
+          <div class="demo-dot green"></div>
+          <div class="demo-dot green"></div>
+          <div class="demo-dot yellow"></div>
+          <div class="demo-dot-line"></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span style="font-size:11px; color:#e8eaed; min-width:80px;">Electricity</span>
+          <div class="demo-dot-line"></div>
+          <div class="demo-dot green"></div>
+          <div class="demo-dot green"></div>
+          <div class="demo-dot red"></div>
+          <div class="demo-dot-line"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pattern">
+      <h4>Pattern 4: Card-Only Content</h4>
+      <p class="pattern-desc">Cards on darker background. No borders. Hover lightens the card.</p>
+      <div class="demo-card-minimal">
+        <div class="demo-card">
+          <div class="card-row">
+            <span class="card-title">Mechanics — Kinematics</span>
+            <span class="card-badge green">Mastered</span>
+          </div>
+        </div>
+        <div class="demo-card">
+          <div class="card-row">
+            <span class="card-title">Thermodynamics — Heat Transfer</span>
+            <span class="card-badge yellow">In Progress</span>
+          </div>
+        </div>
+        <div class="demo-card">
+          <div class="card-row">
+            <span class="card-title">Optics — Wave Optics</span>
+            <span class="card-badge red">Struggling</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pattern">
+      <h4>Pattern 5: Action in Context</h4>
+      <p class="pattern-desc">Actions appear only where needed, not in a persistent toolbar.</p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; color:#e8eaed;">3 flashcards due</span>
+          <span style="font-size:10px; color:#6366f1; padding:3px 10px; border-radius:12px; background:#1c1b4e; cursor:pointer;">Review Now</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; color:#e8eaed;">2 topics need attention</span>
+          <span style="font-size:10px; color:#6366f1; padding:3px 10px; border-radius:12px; background:#1c1b4e; cursor:pointer;">Take Quiz</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pattern">
+      <h4>Dashboard Stats: Before vs After</h4>
+      <p class="pattern-desc">Remove borders from stat tiles. Use surface color difference instead.</p>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        <div style="font-size:9px; color:#ef4444; font-weight:600;">BEFORE (with borders)</div>
+        <div style="display:flex; gap:4px;">
+          <div style="flex:1; background:#16181d; border-radius:6px; padding:10px 8px; text-align:center; border:1px solid #1e2028;">
+            <div style="font-size:16px; font-weight:700; color:#22c55e;">67%</div>
+            <div style="font-size:8px; color:#5f6570;">MASTERY</div>
+          </div>
+          <div style="flex:1; background:#16181d; border-radius:6px; padding:10px 8px; text-align:center; border:1px solid #1e2028;">
+            <div style="font-size:16px; font-weight:700; color:#22c55e;">12</div>
+            <div style="font-size:8px; color:#5f6570;">MASTERED</div>
+          </div>
+          <div style="flex:1; background:#16181d; border-radius:6px; padding:10px 8px; text-align:center; border:1px solid #1e2028;">
+            <div style="font-size:16px; font-weight:700; color:#eab308;">5</div>
+            <div style="font-size:8px; color:#5f6570;">IN PROGRESS</div>
+          </div>
+          <div style="flex:1; background:#16181d; border-radius:6px; padding:10px 8px; text-align:center; border:1px solid #1e2028;">
+            <div style="font-size:16px; font-weight:700; color:#818cf8;">8</div>
+            <div style="font-size:8px; color:#5f6570;">DUE</div>
+          </div>
+        </div>
+        <div style="font-size:9px; color:#22c55e; font-weight:600; margin-top:4px;">AFTER (no borders, surface depth)</div>
+        <div style="display:flex; gap:4px;">
+          <div style="flex:1; background:#0f1014; border-radius:6px; padding:10px 8px; text-align:center;">
+            <div style="font-size:16px; font-weight:700; color:#22c55e;">67%</div>
+            <div style="font-size:8px; color:#5f6570;">MASTERY</div>
+          </div>
+          <div style="flex:1; background:#0f1014; border-radius:6px; padding:10px 8px; text-align:center;">
+            <div style="font-size:16px; font-weight:700; color:#22c55e;">12</div>
+            <div style="font-size:8px; color:#5f6570;">MASTERED</div>
+          </div>
+          <div style="flex:1; background:#0f1014; border-radius:6px; padding:10px 8px; text-align:center;">
+            <div style="font-size:16px; font-weight:700; color:#eab308;">5</div>
+            <div style="font-size:8px; color:#5f6570;">IN PROGRESS</div>
+          </div>
+          <div style="flex:1; background:#0f1014; border-radius:6px; padding:10px 8px; text-align:center;">
+            <div style="font-size:16px; font-weight:700; color:#818cf8;">8</div>
+            <div style="font-size:8px; color:#5f6570;">DUE</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Course Card Comparison -->
+<div class="section">
+  <div class="section-title">Course Cards: Border vs No-Border</div>
+  <div class="comparison">
+    <div class="before">
+      <div class="label">Before — visible borders</div>
+      <div class="demo-cards">
+        <div class="demo-course-card with-border">
+          <div class="course-info">
+            <div class="course-name">PHY-2048</div>
+            <div class="course-desc">Physics 2048 — Mechanics</div>
+          </div>
+          <span class="course-pct green">78%</span>
+        </div>
+        <div class="demo-course-card with-border">
+          <div class="course-info">
+            <div class="course-name">MAC-2311</div>
+            <div class="course-desc">Math 2311 — Calculus II</div>
+          </div>
+          <span class="course-pct yellow">45%</span>
+        </div>
+        <div class="demo-course-card with-border">
+          <div class="course-info">
+            <div class="course-name">COP-3530</div>
+            <div class="course-desc">COP 3530 — Data Structures</div>
+          </div>
+          <span class="course-pct purple">30%</span>
+        </div>
+      </div>
+    </div>
+    <div class="after">
+      <div class="label">After — surface depth only</div>
+      <div class="demo-cards">
+        <div class="demo-course-card no-border">
+          <div class="course-info">
+            <div class="course-name">PHY-2048</div>
+            <div class="course-desc">Physics 2048 — Mechanics</div>
+          </div>
+          <span class="course-pct green">78%</span>
+        </div>
+        <div class="demo-course-card no-border">
+          <div class="course-info">
+            <div class="course-name">MAC-2311</div>
+            <div class="course-desc">Math 2311 — Calculus II</div>
+          </div>
+          <span class="course-pct yellow">45%</span>
+        </div>
+        <div class="demo-course-card no-border">
+          <div class="course-info">
+            <div class="course-name">COP-3530</div>
+            <div class="course-desc">COP 3530 — Data Structures</div>
+          </div>
+          <span class="course-pct purple">30%</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Priority Matrix -->
+<div class="section">
+  <div class="section-title">Implementation Priority</div>
+  <div class="priority-matrix">
+    <div class="priority-card p0">
+      <h4>P0 — Unified Color Tokens <span class="tag low">Low Effort</span></h4>
+      <p class="p-meta">Impact: High</p>
+      <p>One accent color across all views. Status colors only for mastery/progress. Instant visual consistency.</p>
+    </div>
+    <div class="priority-card p0">
+      <h4>P0 — Remove All Borders <span class="tag low">Low Effort</span></h4>
+      <p class="p-meta">Impact: High</p>
+      <p>Remove border_width/border_color from every card and container. Depth via color difference alone.</p>
+    </div>
+    <div class="priority-card p1">
+      <h4>P1 — Darker Sidebar <span class="tag low">Low Effort</span></h4>
+      <p class="p-meta">Impact: High</p>
+      <p>Sidebar background (#0f1014) darker than main content (#0a0b0e). No vertical dividers needed.</p>
+    </div>
+    <div class="priority-card p1">
+      <h4>P1 — Sidebar Active State <span class="tag low">Low Effort</span></h4>
+      <p class="p-meta">Impact: Medium</p>
+      <p>Active nav item = subtle background highlight, not a border or full-color column.</p>
+    </div>
+    <div class="priority-card p2">
+      <h4>P2 — Typography Scale <span class="tag medium">Medium Effort</span></h4>
+      <p class="p-meta">Impact: Medium</p>
+      <p>6 consistent font sizes (24/15/14/13/12/10px). Weight variation for hierarchy. Consistent across all views.</p>
+    </div>
+    <div class="priority-card p2">
+      <h4>P2 — Dashboard Layout <span class="tag medium">Medium Effort</span></h4>
+      <p class="p-meta">Impact: Medium</p>
+      <p>Remove main_canvas scroll frame. Increase spacing. Stats tiles without borders. Better visual rhythm.</p>
+    </div>
+    <div class="priority-card p3">
+      <h4>P3 — Flashcard Redesign <span class="tag medium">Medium Effort</span></h4>
+      <p class="p-meta">Impact: Medium</p>
+      <p>Centered large card (Anki-style). Keyboard shortcuts. Progress bar above card. Rating buttons as pills.</p>
+    </div>
+    <div class="priority-card p3">
+      <h4>P3 — Keyboard Shortcuts <span class="tag low">Low Effort</span></h4>
+      <p class="p-meta">Impact: Low-Medium</p>
+      <p>1=Again, 2=Hard, 3=Good, 4=Easy for flashcards. Cmd+K for command palette.</p>
+    </div>
+  </div>
+</div>
+
+<!-- References -->
+<div class="section">
+  <div class="section-title">References</div>
+  <div style="display:flex; flex-direction:column; gap:6px;">
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Linear</span> — <a href="https://linear.app/now/behind-the-latest-design-refresh" style="color:#818cf8; text-decoration:none;">A calmer interface for a product in motion</a> (2026)
+    </div>
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Linear</span> — <a href="https://linear.app/now/how-we-redesigned-the-linear-ui" style="color:#818cf8; text-decoration:none;">How we redesigned the Linear UI</a> (2024)
+    </div>
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Linear</span> — <a href="https://frontenddesignbasics.vercel.app/docs/cases/linear-redesign" style="color:#818cf8; text-decoration:none;">Redesigning a dense dark UI</a> — LCH color system
+    </div>
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Discord</span> — <a href="https://github.com/nexu-io/open-design/blob/main/design-systems/discord/DESIGN.md" style="color:#818cf8; text-decoration:none;">Three-tier surface depth, dark-first design</a>
+    </div>
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Obsidian</span> — <a href="https://community.obsidian.md/themes/minimal" style="color:#818cf8; text-decoration:none;">Minimal Theme</a> — distraction-free, customizable
+    </div>
+    <div style="font-size:12px; color:#9aa0ab;">
+      <span style="color:#6366f1; font-weight:600;">Anki</span> — <a href="https://apps.anki.dev" style="color:#818cf8; text-decoration:none;">Spaced repetition desktop app</a> — card flip, Sm2 algorithm
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
