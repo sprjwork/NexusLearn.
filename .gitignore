@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+nexus_learn.db
+.env
+.env.local
+*.db
+.DS_Store
+Thumbs.db

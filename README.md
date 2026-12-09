@@ -1,77 +1,96 @@
-# NexusLearn - Personal Teaching Desktop App
+# NexusLearn
 
-A dark-themed desktop application for learning, built with Python, CustomTkinter, and Matplotlib. Integrates with your Obsidian vault for knowledge management.
+A desktop study app for **PHY 2048** (College Physics) that reads from your **Obsidian vault** for flashcards, quizzes, and exams.
 
 ## Features
 
-- **Dashboard**: Overview of progress, stats, spaced repetition schedule, and recent activity
-- **Knowledge Graph**: Interactive force-directed graph showing concept dependencies and mastery levels
-- **Quiz Mode**: Practice quizzes with random questions from your vault
-- **Exam Mode**: Simulated exams with scoring and progress tracking
-- **Flashcards**: Spaced repetition flashcards with automatic review scheduling
-- **Progress Tracking**: Detailed analytics with charts and mastery breakdowns
-- **Teach Mode**: AI teacher integration (placeholder)
+- **Flashcards** — SM-2 spaced repetition, auto-generated from Obsidian physics notes
+- **Quiz Mode** — Random questions with immediate feedback
+- **Exam Mode** — 10 MCQ + 10 FRQ, one-at-a-time navigation, auto-save
+- **Knowledge Graph** — Visual concept dependency map
+- **Progress Tracking** — Analytics with mastery breakdowns
 
-## Installation
-
-Requires Python 3.10+. Install dependencies:
+## Quick Start
 
 ```bash
-pip install customtkinter matplotlib
-```
-
-## Usage
-
-Run the app:
-
-```bash
+pip install customtkinter matplotlib Pillow
 python main.py
 ```
 
-Or use the launcher:
+## How It Works
 
-```bash
-python launcher.py
-```
+NexusLearn reads **markdown files** from your Obsidian vault:
+- `PHY 2048-Week NN-Topic.md` files in `RW/` are parsed for concepts, formulas, and questions
+- Flashcard Q/A pairs, MCQs, and FRQs are extracted automatically
+- Source references ("Chapter 5: Newton's Laws") are stripped from displayed answers
+- Results stored in a local SQLite database with Sm2 spaced repetition
 
-## Vault Integration
+## Documentation
 
-By default, NexusLearn reads from:
-```
-C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Teacher Files\
-```
+| Document | What It Covers |
+|----------|---------------|
+| [DESIGN.md](DESIGN.md) | **Full API reference** — file format conventions, data models, code flow, DB schema, quirks, file locations |
+| [README.md](README.md) | This file — overview, setup, features |
 
-Place your study materials in this directory:
-- `*.md` files are parsed as topics
-- `03 Knowledge Map.md` contains dependency information
-- Topic mastery levels: green (mastered), yellow (developing), red (struggling), white (not started)
-
-## Project Structure
+## Architecture Overview
 
 ```
-NexusLearn/
-├── main.py              # Main application window
-├── launcher.py          # Simple launcher
-├── data/
-│   ├── vault_reader.py  # Obsidian vault parser
-│   └── db.py            # SQLite database layer
-├── ui/
-│   ├── dashboard.py     # Dashboard view
-│   ├── knowledge_graph.py # Knowledge graph view
-│   ├── quiz.py          # Quiz mode view
-│   ├── exam.py          # Exam mode view
-│   ├── flashcards.py    # Flashcard view
-│   └── progress.py      # Progress tracking view
-└── requirements.txt     # Dependencies
+Obsidian Vault (RW/)
+  └── PHY 2048-Week*.md files
+        └── physics_content.py parses → FlashcardData, MCQData, FRQData
+              └── db.py stores in SQLite + Sm2
+                    └── ui/flashcards.py, ui/exam.py, ui/quiz.py display content
 ```
 
-## Database
+## File Structure
 
-The app uses SQLite to store:
-- Flashcards with spaced repetition data
-- Quiz attempts and scores
-- Exam attempts and scores
-- Study activity history
+```
+main.py              # App launcher
+launcher.py          # Simple launcher
+data/
+  physics_content.py # Content parser (vault → Q/A)
+  vault_reader.py    # Generic Obsidian markdown parser
+  db.py              # SQLite + Sm2 logic
+ui/
+  flashcards.py      # Flashcard review screen
+  exam.py            # Exam with Next/Prev navigation
+  quiz.py            # Quiz mode
+  dashboard.py       # Home screen
+  progress.py        # Analytics charts
+  knowledge_graph.py # Force-directed graph
+requirements.txt     # Dependencies
+```
+
+## Dependencies
+
+```
+customtkinter   # UI framework
+matplotlib      # Charts/graphs
+PIL (Pillow)    # Image handling
+sqlite3         # Built-in Python
+```
+
+## Obsidian Vault Setup
+
+NexusLearn expects your Obsidian vault at:
+```
+C:/Users/sprje/Hermes_Work/Obsidian Vault/RW/
+```
+
+Physics week files should follow this naming:
+```
+RW/PHY 2048-Week 01-Introduction.md
+RW/PHY 2048-Week 02-1D Motion.md
+...
+```
+
+Each file uses YAML frontmatter and markdown sections:
+```yaml
+---
+title: "Week 5: Newton's Laws"
+chapter: 5
+---
+```
 
 ## Color Theme
 
@@ -80,11 +99,8 @@ The app uses SQLite to store:
 - Accent: `#7C3AED` (Purple-violet)
 - Text: `#F1F5F9` (Light) / `#94A3B8` (Secondary)
 
-## Future Features
+## Development
 
-- AI teacher integration (Teacher Mode)
-- More quiz question types
-- Study streaks and rewards
-- Cross-subject analytics
-- Export/import study progress
-- Plugin system for custom question types
+- All flashcard content is **generated from Obsidian notes** — no hardcoded data
+- To add new content, create/update `PHY 2048-Week*.md` files in your vault
+- Flashcards are regenerated on app start from the latest vault state
