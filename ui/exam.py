@@ -32,7 +32,8 @@ class ExamView(ctk.CTkFrame):
         super().__init__(parent, fg_color=self.BG_DARK)
         self.db = db
         self.vault_data = vault_data
-        self.phys_gen = PhysicsContentGenerator()
+        self.subject_name = "All"
+        self.current_gen = PhysicsContentGenerator(topics=[], subject_name="All Topics")
         self.exam_questions = []
         self.exam_answers = {}
         self.timer_seconds = 0
@@ -86,6 +87,15 @@ class ExamView(ctk.CTkFrame):
         ctk.CTkLabel(settings, text="min", text_color=self.TEXT_SECONDARY,
                      font=ctk.CTkFont(size=12)).pack(side='left')
 
+        ctk.CTkLabel(settings, text="Subject:", text_color=self.TEXT_SECONDARY,
+                     font=ctk.CTkFont(size=12)).pack(side='left', padx=(20, 5))
+        self.exam_subject_var = ctk.StringVar(value="All")
+        exam_subjects = ["All"] + list(self.vault_data.subjects.keys())
+        ctk.CTkComboBox(settings, values=exam_subjects, variable=self.exam_subject_var,
+                        width=180, fg_color=self.BG_CARD, text_color=self.TEXT_PRIMARY,
+                        dropdown_fg_color=self.BG_DARK, button_color=self.ACCENT).pack(
+                            side='left', padx=2)
+
         ctk.CTkLabel(settings, text="Questions:", text_color=self.TEXT_SECONDARY,
                      font=ctk.CTkFont(size=12)).pack(side='left', padx=(20, 5))
         self.num_var = ctk.StringVar(value="10")
@@ -135,11 +145,11 @@ class ExamView(ctk.CTkFrame):
                      text_color=self.TEXT_MUTED).pack(pady=5)
 
         # Topic breakdown
-        topics = self.phys_gen.get_all_topics()
+        topics = self.current_gen.get_all_topics()
         topic_frame = ctk.CTkFrame(card, fg_color=self.BG_DARK, corner_radius=8)
         topic_frame.pack(fill='x', padx=20, pady=10)
 
-        ctk.CTkLabel(topic_frame, text="📚 Chapters covered:",
+        ctk.CTkLabel(topic_frame, text=f"📚 Chapters covered ({self.subject_name}):",
                      font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.ACCENT).pack(anchor='w', padx=10, pady=(8, 4))
 
@@ -172,15 +182,30 @@ class ExamView(ctk.CTkFrame):
 
     def _start_exam(self):
         """Start the exam."""
+        self.subject_name = self.exam_subject_var.get()
         self.exam_started = True
         self.exam_ended = False
         self.timer_seconds = int(self.time_var.get()) * 60
         self.timer_running = True
         self.exam_answers = {}
+        self.current_gen = self._make_generator(self.subject_name)
         self._generate_questions()
         self._show_timer()
         self._show_exam_questions()
         self._start_timer()
+
+    def _make_generator(self, subject_name: str):
+        """Create a content generator filtered to the given subject."""
+        if subject_name == "All":
+            all_topics = []
+            for subj_name, subj in self.vault_data.subjects.items():
+                for t in subj.topics:
+                    all_topics.append(t)
+            return PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
+        else:
+            subj = self.vault_data.subjects.get(subject_name)
+            topics = subj.topics if subj else []
+            return PhysicsContentGenerator(topics=topics, subject_name=subject_name)
 
     def _generate_questions(self):
         """Generate exam questions from physics lecture slides."""
@@ -189,7 +214,7 @@ class ExamView(ctk.CTkFrame):
         num = min(int(self.num_var.get()), 20)
 
         if qtype in ("MCQ Only", "Both (MCQ + FRQ)"):
-            mcqs = self.phys_gen.generate_mcqs(num // 2 + 1)
+            mcqs = self.current_gen.generate_mcqs(num // 2 + 1)
             for mcq in mcqs:
                 self.exam_questions.append({
                     'type': 'MCQ',
@@ -202,7 +227,7 @@ class ExamView(ctk.CTkFrame):
                 })
 
         if qtype in ("FRQ Only", "Both (MCQ + FRQ)"):
-            frqs = self.phys_gen.generate_frqs(num // 2 + 1)
+            frqs = self.current_gen.generate_frqs(num // 2 + 1)
             for frq in frqs:
                 self.exam_questions.append({
                     'type': 'FRQ',

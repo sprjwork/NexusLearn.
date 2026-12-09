@@ -33,7 +33,12 @@ class FlashcardView(ctk.CTkFrame):
         super().__init__(parent, fg_color=self.BG_DARK)
         self.db = db
         self.vault_data = vault_data
-        self.phys_gen = PhysicsContentGenerator()
+        self.subject_name = "All"
+        # Create initial generator for all subjects
+        all_topics = []
+        for subj in self.vault_data.subjects.values():
+            all_topics.extend(subj.topics)
+        self.current_gen = PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
         self.current_card = None
         self.cards_reviewed = 0
         self.session_streak = 0
@@ -49,11 +54,24 @@ class FlashcardView(ctk.CTkFrame):
                      text_color=self.TEXT_PRIMARY, anchor='w').pack(
                          side='left', padx=15, pady=10)
 
-        self.today_var = ctk.StringVar(value="Today")
+        self.today_var = ctk.StringVar(value=datetime.now().strftime("%A, %B %d"))
         ctk.CTkLabel(top, text="📅", text_color=self.TEXT_SECONDARY).pack(
             side='right', padx=15)
         ctk.CTkLabel(top, textvariable=self.today_var,
                      text_color=self.TEXT_PRIMARY).pack(side='right')
+
+        # Subject selector row
+        sub_row = ctk.CTkFrame(self, fg_color=self.BG_DARK, corner_radius=0)
+        sub_row.pack(fill='x', padx=15, pady=5)
+
+        ctk.CTkLabel(sub_row, text="Subject:", text_color=self.TEXT_SECONDARY,
+                     font=ctk.CTkFont(size=12)).pack(side='left', padx=5)
+        self.subject_var = ctk.StringVar(value="All")
+        subjects = ["All"] + list(self.vault_data.subjects.keys())
+        ctk.CTkComboBox(sub_row, values=subjects, variable=self.subject_var,
+                        width=220, fg_color=self.BG_CARD, text_color=self.TEXT_PRIMARY,
+                        dropdown_fg_color=self.BG_DARK, button_color=self.ACCENT,
+                        command=self._on_subject_change).pack(side='left', padx=5)
 
         # Session stats bar
         stats_bar = ctk.CTkFrame(self, fg_color=self.BG_DARK, corner_radius=0)
@@ -82,9 +100,32 @@ class FlashcardView(ctk.CTkFrame):
         # Load and show
         self._refresh_due_cards()
 
+    def _on_subject_change(self, selected):
+        """Switch to a new subject and reload flashcards."""
+        self.subject_name = selected
+        self.current_gen = self._make_generator(selected)
+        self._refresh_due_cards()
+
+    def _make_generator(self, subject_name: str):
+        """Create a content generator filtered to the given subject."""
+        if subject_name == "All":
+            all_topics = []
+            for subj_name, subj in self.vault_data.subjects.items():
+                for t in subj.topics:
+                    all_topics.append(t)
+            return PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
+        else:
+            subj = self.vault_data.subjects.get(subject_name)
+            topics = subj.topics if subj else []
+            return PhysicsContentGenerator(topics=topics, subject_name=subject_name)
+
     def _refresh_due_cards(self):
         """Load due cards and display first one."""
-        due_cards = self.db.get_due_cards()
+        # Filter by selected subject for database lookups
+        if self.subject_name != "All":
+            due_cards = self.db.get_due_cards_by_subject(self.subject_name)
+        else:
+            due_cards = self.db.get_due_cards()
 
         if not due_cards:
             self._show_no_due()
@@ -96,6 +137,15 @@ class FlashcardView(ctk.CTkFrame):
         card_data = due_cards[0]
         topic = card_data['topic']
         subject = card_data['subject']
+
+        # Only show cards from the selected subject
+        if self.subject_name != "All" and subject != self.subject_name:
+            for c in due_cards:
+                if c['subject'] == self.subject_name:
+                    card_data = c
+                    topic = c['topic']
+                    subject = c['subject']
+                    break
 
         # Generate question/answer for this topic
         question, answer = self._generate_flashcard(topic, subject)
@@ -115,12 +165,10 @@ class FlashcardView(ctk.CTkFrame):
 
     def _generate_flashcard(self, topic, subject):
         """Generate a question/answer pair from real physics content."""
-        # Pick a random flashcard from physics content
-        cards = self.phys_gen.generate_flashcards(50)
+        cards = self.current_gen.generate_flashcards(50)
         if cards:
             card = random.choice(cards)
             return card.question, card.answer
-        # Fallback to generic
         question = f"Explain the concept of {topic}."
         answer = f"{topic}\n\nA fundamental concept in this subject.\nKey Points:\n  • Core principle: Understand the underlying mechanism\n  • Applications: Used in practical problem-solving\n  • Connections: Links to multiple related topics"
         return question, answer
@@ -269,8 +317,9 @@ class FlashcardView(ctk.CTkFrame):
                      font=ctk.CTkFont(size=24, weight="bold"),
                      text_color=self.GREEN).pack(pady=(20, 10))
 
-        ctk.CTkLabel(card, text="No flashcards are due for review right now.\n"
-                                "Great job keeping up with your spaced repetition!",
+        subj_text = f"subject: {self.subject_name}" if self.subject_name != "All" else "all subjects"
+        ctk.CTkLabel(card, text=f"No flashcards are due for review right now.\n"
+                                f"Great job keeping up with your {subj_text}!",
                      font=ctk.CTkFont(size=13),
                      text_color=self.TEXT_SECONDARY).pack(pady=10)
 
@@ -284,19 +333,25 @@ class FlashcardView(ctk.CTkFrame):
 
     def _show_all_cards(self):
         """Show all cards regardless of due status."""
-        # For demo, just refresh to show available cards
-        due_cards = self.db.get_due_cards()
-        if not due_cards:
-            self._init_default_flashcards()
+        self._init_default_flashcards()
 
     def _init_default_flashcards(self):
         """Create default flashcards from vault topics if none exist."""
-        topics = []
-        for subj_name, subj in self.vault_data.subjects.items():
-            for t in subj.topics:
-                topics.append((subj_name, t.name))
+        topics_to_use = []
+        if self.subject_name == "All":
+            for subj_name, subj in self.vault_data.subjects.items():
+                for t in subj.topics:
+                    topics_to_use.append((subj_name, t.name))
+        else:
+            subj = self.vault_data.subjects.get(self.subject_name)
+            if subj:
+                for t in subj.topics:
+                    topics_to_use.append((self.subject_name, t.name))
+            else:
+                self._refresh_due_cards()
+                return
 
-        for subject, topic in topics[:20]:
+        for subject, topic in topics_to_use[:20]:
             self.db.add_flashcard(topic, subject)
 
         self._refresh_due_cards()
