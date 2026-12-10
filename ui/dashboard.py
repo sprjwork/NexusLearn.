@@ -37,6 +37,20 @@ class DashboardView(ctk.CTkFrame):
         for child in widget.winfo_children():
             self._bind_click_to_children(child, subject_name)
 
+    def _bind_hover_to_children(self, widget, card, hover_bg, card_bg):
+        """Bind Enter/Leave to every child so hover highlight stays active
+        when the cursor moves over labels/inner frames inside the card."""
+        def _on_enter(e):
+            card.configure(fg_color=hover_bg)
+        def _on_leave(e):
+            card.configure(fg_color=card_bg)
+
+        if widget is not card:
+            widget.bind("<Enter>", _on_enter)
+            widget.bind("<Leave>", _on_leave)
+        for child in widget.winfo_children():
+            self._bind_hover_to_children(child, card, hover_bg, card_bg)
+
     def _build_layout(self):
         self.main_canvas = ctk.CTkScrollableFrame(self, fg_color=self.BG)
         self.main_canvas.pack(fill='both', expand=True, padx=28, pady=28)
@@ -144,18 +158,10 @@ class DashboardView(ctk.CTkFrame):
                       font=ctk.CTkFont(size=10, family="Segoe UI"),
                       text_color=self.TEXT_MUTED).pack(anchor='w', pady=(0, 2))
 
-        # Simple hover: card bg changes on hover, click opens subject
+        # Hover: highlight card on mouse enter/leave, propagate to all children
         card_bg = self.SURFACE
         hover_bg = self.SURFACE_HOVER
-
-        def on_card_enter(e):
-            card.configure(fg_color=hover_bg)
-
-        def on_card_leave(e):
-            card.configure(fg_color=card_bg)
-
-        card.bind("<Enter>", on_card_enter)
-        card.bind("<Leave>", on_card_leave)
+        self._bind_hover_to_children(card, card, hover_bg, card_bg)
 
         card.bind("<Button-1>", lambda e, sn=subj_name: self._open_subject(sn))
         self._bind_click_to_children(card, subj_name)
