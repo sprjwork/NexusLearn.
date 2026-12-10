@@ -40,6 +40,7 @@ class NexusLearn(ctk.CTk):
         self.current_view = "dashboard"
         self.db: Any = None
         self.vault_data: Any = None
+        self._views: dict[str, Any] = {}
 
         self._setup_window()
         self._setup_styles()
@@ -92,8 +93,17 @@ class NexusLearn(ctk.CTk):
         self.content_frame = ctk.CTkFrame(self.container, fg_color=self.BG_DARK)
         self.content_frame.pack(fill='both', expand=True, side='right')
 
-        # Show default view
-        self._show_view("dashboard")
+        # Pre-build all persistent views for instant switching
+        self._views["dashboard"] = DashboardView(self.content_frame, self.db, self.vault_data)
+        self._views["quiz"] = QuizView(self.content_frame, self.db, self.vault_data)
+        self._views["exam"] = ExamView(self.content_frame, self.db, self.vault_data)
+        self._views["flashcards"] = FlashcardView(self.content_frame, self.db, self.vault_data)
+        self._views["progress"] = ProgressView(self.content_frame, self.db, self.vault_data)
+        self._views["_teach"] = self._make_teach_frame()
+        self._views["videos"] = self._make_videos_frame()
+
+        # Pack dashboard by default (all others hidden via pack_forget)
+        self._views["dashboard"].pack(fill='both', expand=True)
 
     def _build_sidebar(self):
         """Build sidebar navigation."""
@@ -158,46 +168,9 @@ class NexusLearn(ctk.CTk):
                      font=ctk.CTkFont(size=10),
                      text_color=self.TEXT_MUTED).pack(anchor='w', padx=5)
 
-    def _show_view(self, view_name, topic=None, subject=None):
-        """Switch between views."""
-        # Update sidebar highlight
-        for name, btn in self.nav_buttons.items():
-            btn.configure(fg_color=self.ACCENT if name == view_name else "transparent",
-                          text_color=self.TEXT_PRIMARY if name == view_name else self.TEXT_SECONDARY)
-
-        # Clear content area
-        for widget in self.content_frame.winfo_children():
-            widget.destroy()
-
-        # Create view
-        self.current_view = view_name
-
-        if view_name == "dashboard":
-            DashboardView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "quiz":
-            QuizView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "exam":
-            ExamView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "flashcards":
-            FlashcardView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "progress":
-            ProgressView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "teach":
-            self._show_teach_view()
-        elif view_name == "subject_detail":
-            from ui.subject_detail import SubjectDetailView
-            SubjectDetailView(self.content_frame, self.db, self.vault_data, topic).pack(fill='both', expand=True)
-        elif view_name == "physics_weeks":
-            from ui.physics_weeks import PhysicsWeeksView
-            PhysicsWeeksView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-        elif view_name == "videos":
-            from ui.videos import VideosView
-            VideosView(self.content_frame, self.db, self.vault_data).pack(fill='both', expand=True)
-
-    def _show_teach_view(self):
-        """Show the teaching/Q&A view."""
+    def _make_teach_frame(self):
+        """Build and return the teach view frame (pre-built)."""
         teach_frame = ctk.CTkFrame(self.content_frame, fg_color=self.BG_DARK)
-        teach_frame.pack(fill='both', expand=True)
 
         # Header
         header = ctk.CTkFrame(teach_frame, fg_color=self.BG_CARD, corner_radius=0)
@@ -239,7 +212,6 @@ class NexusLearn(ctk.CTk):
         topic_btn_frame = ctk.CTkFrame(welcome, fg_color="transparent")
         topic_btn_frame.pack(pady=10)
 
-        # Show some topics from vault
         topic_count = 0
         for subj_name, subj in self.vault_data.subjects.items():
             if topic_count >= 6:
@@ -263,19 +235,60 @@ class NexusLearn(ctk.CTk):
         input_frame.pack(fill='x', side='bottom', padx=15, pady=10)
 
         ctk.CTkLabel(input_frame, text="Your question:",
-                     font=ctk.CTkFont(size=12, weight="bold"),
-                     text_color=self.TEXT_PRIMARY, anchor='w').pack(anchor='w', padx=5, pady=(5, 2))
+                      font=ctk.CTkFont(size=12, weight="bold"),
+                      text_color=self.TEXT_PRIMARY, anchor='w').pack(anchor='w', padx=5, pady=(5, 2))
 
         question_entry = ctk.CTkEntry(input_frame, height=50, font=ctk.CTkFont(size=13),
                                        placeholder_text="Type your question here...")
         question_entry.pack(fill='x', padx=5, pady=(0, 5))
 
-        # Submit button
-        ctk.CTkButton(input_frame, text="🚀 Ask Teacher",
+        submit_btn = ctk.CTkButton(input_frame, text="🚀 Ask Teacher",
                       font=ctk.CTkFont(size=13, weight="bold"),
                       fg_color=self.ACCENT, hover_color=self.ACCENT_HOVER,
-                      command=lambda: self._handle_teach(question_entry.get(), subject_var.get())).pack(
-                          padx=5, pady=2)
+                      command=lambda: self._handle_teach(question_entry, subject_var))
+        submit_btn.pack(padx=5, pady=2)
+
+        return teach_frame
+
+    def _make_videos_frame(self):
+        """Build and return the videos view frame (pre-built)."""
+        from ui.videos import VideosView
+        return VideosView(self.content_frame, self.db, self.vault_data)
+
+    def _show_view(self, view_name, topic=None, subject=None):
+        """Switch between views by hiding/showing pre-built frames."""
+        # Update sidebar highlight
+        for name, btn in self.nav_buttons.items():
+            btn.configure(fg_color=self.ACCENT if name == view_name else "transparent",
+                          text_color=self.TEXT_PRIMARY if name == view_name else self.TEXT_SECONDARY)
+
+        # Hide all views first
+        for widget in self.content_frame.winfo_children():
+            widget.pack_forget()
+
+        # Get or build the target view
+        if view_name in self._views:
+            target = self._views[view_name]
+        elif view_name == "subject_detail":
+            from ui.subject_detail import SubjectDetailView
+            if "subject_detail" not in self._views:
+                self._views["subject_detail"] = SubjectDetailView(
+                    self.content_frame, self.db, self.vault_data, topic)
+            target = self._views["subject_detail"]
+        elif view_name == "physics_weeks":
+            from ui.physics_weeks import PhysicsWeeksView
+            if "physics_weeks" not in self._views:
+                self._views["physics_weeks"] = PhysicsWeeksView(
+                    self.content_frame, self.db, self.vault_data)
+            target = self._views["physics_weeks"]
+        elif view_name == "videos":
+            target = self._views["videos"]
+        else:
+            return
+
+        # Show the target view
+        target.pack(fill='both', expand=True)
+        self.current_view = view_name
 
     def _handle_teach(self, question, subject):
         """Handle teaching interaction."""
