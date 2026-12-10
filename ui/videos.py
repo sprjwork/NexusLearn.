@@ -8,6 +8,8 @@ import webbrowser
 import os
 import sys
 import json
+from PIL import Image, ImageTk
+import io
 from typing import Any, Dict, List
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,6 +28,29 @@ def load_videos_config() -> dict:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {"subjects": {}}
+
+
+# Thumbnail cache
+_THUMB_CACHE = {}
+
+def _load_youtube_thumbnail(video_id: str):
+    """Download and return a PIL Image for a YouTube video thumbnail. Caches locally."""
+    cache_key = video_id
+    if cache_key in _THUMB_CACHE:
+        return _THUMB_CACHE[cache_key]
+
+    try:
+        import urllib.request
+        url = f"https://img.youtube.com/vi/{video_id}/hqdefault.jpg"
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            data = resp.read()
+        pil_img = Image.open(io.BytesIO(data)).convert("RGB")
+        # Scale for display
+        pil_img = pil_img.resize((280, 158), Image.LANCZOS)
+        _THUMB_CACHE[cache_key] = pil_img
+        return pil_img
+    except Exception:
+        return None
 
 
 class VideosView(ctk.CTkFrame):
@@ -195,10 +220,9 @@ class VideosView(ctk.CTkFrame):
             grid.columnconfigure(0, weight=1)
             grid.columnconfigure(1, weight=1)
 
-            # Card click
+            # Card click + hover (propagated to children)
             card.bind("<Button-1>", lambda e, sn=subject_name: self._select_subject(sn))
-            card.bind("<Enter>", lambda e: card.configure(fg_color=self.BG_HOVER))
-            card.bind("<Leave>", lambda e: card.configure(fg_color=self.BG_CARD))
+            self._bind_hover_to_children(card, card)
 
             # Code + name
             name = subject_name.replace('—', '').replace('|', '').strip()
@@ -300,14 +324,26 @@ class VideosView(ctk.CTkFrame):
 
             return
 
-        # Video grid
-        grid_frame = ctk.CTkFrame(self.video_panel, fg_color="transparent")
-        grid_frame.pack(fill='both', expand=True, padx=30, pady=10)
+        # Video grid (scrollable)
+        scroll_frame = ctk.CTkScrollableFrame(
+            self.video_panel,
+            fg_color="transparent"
+        )
+        scroll_frame.pack(fill='both', expand=True, padx=30, pady=10)
+
+        grid_frame = ctk.CTkFrame(scroll_frame, fg_color="transparent")
+        grid_frame.pack(fill='both', expand=True)
+
+        # Cache to prevent GC of image objects
+        self._video_images = {}
 
         for idx, vid in enumerate(videos):
-            col = idx % 3
-            row = idx // 3
+            col = idx % 2  # 2 per row
+            row = idx // 2
             grid_frame.columnconfigure(col, weight=1)
+            grid_frame.rowconfigure(row, weight=1)
+
+            video_url = f"https://www.youtube.com/watch?v={vid.get('video_id', '')}"
 
             card = ctk.CTkFrame(
                 grid_frame,
@@ -315,41 +351,39 @@ class VideosView(ctk.CTkFrame):
                 corner_radius=12
             )
             card.grid(row=row, column=col, sticky='nsew', padx=5, pady=5)
-            grid_frame.rowconfigure(row, weight=1)
 
-            # YouTube thumbnail
-            thumb_url = f"https://img.youtube.com/vi/{vid.get('video_id', '')}/hqdefault.jpg"
+            # Card click + hover → open YouTube (propagated to children)
+            card.bind("<Button-1>", lambda e, url=video_url: webbrowser.open(url))
+            self._bind_hover_to_children(card, card)
+            card.configure(cursor="hand2")
 
-            # Topic label
-            topic_label = ctk.CTkLabel(
-                card,
-                text=f"📖 {vid.get('topic', 'General')}",
-                font=ctk.CTkFont(size=10, weight="bold"),
-                text_color=self.ACCENT
-            )
-            topic_label.pack(anchor='w', padx=12, pady=(10, 2))
+            # YouTube thumbnail image (actual image from YouTube)
+            thumb_img = _load_youtube_thumbnail(vid.get('video_id', ''))
+            if thumb_img is not None:
+                ctk_img = ctk.CTkImage(light_image=thumb_img, dark_image=thumb_img, size=(thumb_img.width, thumb_img.height))
+                self._video_images[f"thumb_{idx}"] = ctk_img  # keep alive
+                img_label = ctk.CTkLabel(card, image=ctk_img, text="")
+                img_label.pack(fill='both', expand=True, padx=10, pady=(10, 0))
+            else:
+                # Fallback placeholder
+                ctk.CTkFrame(card, fg_color="#111827", height=160).pack(fill='x', expand=True, padx=10, pady=(10, 0))
 
             # Video title
             ctk.CTkLabel(
                 card,
                 text=vid.get('title', 'Untitled Video'),
-                font=ctk.CTkFont(size=13, weight="bold"),
-                text_color=self.TEXT_PRIMARY
-            ).pack(anchor='w', padx=12, pady=(0, 5))
+                font=ctk.CTkFont(size=12, weight="bold"),
+                text_color=self.TEXT_PRIMARY,
+                wraplength=320
+            ).pack(anchor='w', padx=10, pady=(4, 2))
 
-            # YouTube button
-            yt_btn = ctk.CTkButton(
+            # Topic label
+            ctk.CTkLabel(
                 card,
-                text=f"▶  Watch on YouTube",
-                font=ctk.CTkFont(size=11),
-                fg_color=self.YOUTUBE_RED,
-                hover_color="#CC0000",
-                text_color="white",
-                height=32,
-                corner_radius=8,
-                command=lambda url=f"https://www.youtube.com/watch?v={vid.get('video_id', '')}": webbrowser.open(url)
-            )
-            yt_btn.pack(anchor='w', padx=12, pady=(5, 10))
+                text=f"📖 {vid.get('topic', 'General')}",
+                font=ctk.CTkFont(size=10, weight="bold"),
+                text_color=self.ACCENT
+            ).pack(anchor='w', padx=10, pady=(0, 6))
 
     def _go_back(self):
         """Return to dashboard."""
@@ -362,3 +396,17 @@ class VideosView(ctk.CTkFrame):
                 break
         if parent and hasattr(parent, '_show_view'):
             parent._show_view("dashboard")
+
+    def _bind_hover_to_children(self, widget, card):
+        """Bind Enter/Leave to every child so hover highlight stays active
+        when the cursor moves over labels/inner frames inside the card."""
+        def _on_enter(e):
+            card.configure(fg_color=self.BG_HOVER)
+        def _on_leave(e):
+            card.configure(fg_color=self.BG_CARD)
+
+        if widget is not card:
+            widget.bind("<Enter>", _on_enter)
+            widget.bind("<Leave>", _on_leave)
+        for child in widget.winfo_children():
+            self._bind_hover_to_children(child, card)
