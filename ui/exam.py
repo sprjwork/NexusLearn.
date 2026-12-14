@@ -11,6 +11,8 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
 from data.physics_content import PhysicsContentGenerator
+from data.srs import quality_from_credit
+from data.mastery import refresh_all_mastery
 
 
 class ExamView(ctk.CTkFrame):
@@ -218,12 +220,14 @@ class ExamView(ctk.CTkFrame):
             for mcq in mcqs:
                 self.exam_questions.append({
                     'type': 'MCQ',
+                    'subject': self.subject_name,
+                    'topic': mcq.topic,
                     'question': mcq.question,
                     'options': mcq.options[:4],
                     'correct': mcq.correct,
                     'explanation': mcq.explanation,
-                    'topic': mcq.topic,
                     'chapter': mcq.chapter,
+                    'answer': mcq.explanation or mcq.correct,
                 })
 
         if qtype in ("FRQ Only", "Both (MCQ + FRQ)"):
@@ -231,10 +235,11 @@ class ExamView(ctk.CTkFrame):
             for frq in frqs:
                 self.exam_questions.append({
                     'type': 'FRQ',
+                    'subject': self.subject_name,
+                    'topic': frq.topic,
                     'question': frq.question,
                     'model_answer': frq.model_answer,
                     'rubric': frq.rubric,
-                    'topic': frq.topic,
                     'chapter': frq.chapter,
                     'points': frq.points,
                 })
@@ -296,7 +301,7 @@ class ExamView(ctk.CTkFrame):
         progress = (self._current_q + 1) / total
         progress_width = int(progress * 400)
         ctk.CTkLabel(progress_frame, text="",
-                      fg_color=self.ACCENT, height=8, width=progress_width).place(x=0, y=2, height=8, width=progress_width)
+                      fg_color=self.ACCENT, height=8, width=progress_width).place(x=0, y=2)
 
         # Question card
         card = ctk.CTkFrame(self.main_frame, fg_color=self.BG_CARD, corner_radius=12)
@@ -429,7 +434,66 @@ class ExamView(ctk.CTkFrame):
 
         # Save the current question's answer
         self._save_current_answer()
-        self._grade_exam()
+
+        # Show self-grade screen for FRQs, then grade
+        has_frqs = any(q['type'] == 'FRQ' for q in self.exam_questions)
+        if has_frqs:
+            self._show_self_grade()
+        else:
+            self._grade_exam()
+
+    def _show_self_grade(self):
+        """Self-grade FRQ answers after submitting exam."""
+        for w in self.main_frame.winfo_children():
+            w.destroy()
+
+        scroll = ctk.CTkScrollableFrame(self.main_frame, fg_color=self.BG_DARK)
+        scroll.pack(fill='both', expand=True, padx=15, pady=10)
+
+        ctk.CTkLabel(scroll, text="Self-grade your written answers",
+                     font=ctk.CTkFont(size=20, weight="bold"),
+                     text_color=self.TEXT_PRIMARY).pack(pady=10)
+
+        self._rubric_vars = {}
+        for i, q in enumerate(self.exam_questions):
+            if q['type'] != 'FRQ':
+                continue
+            card = ctk.CTkFrame(scroll, fg_color=self.BG_CARD, corner_radius=10)
+            card.pack(fill='x', pady=6, padx=4)
+
+            ctk.CTkLabel(card, text=f"Q{i+1}: {q['question']}", wraplength=700, justify='left',
+                         font=ctk.CTkFont(size=13), text_color=self.TEXT_PRIMARY).pack(
+                             anchor='w', padx=12, pady=(10, 4))
+            ctk.CTkLabel(card, text="Your answer:", font=ctk.CTkFont(size=11, weight="bold"),
+                         text_color=self.TEXT_MUTED).pack(anchor='w', padx=12)
+            ctk.CTkLabel(card, text=(q.get('_saved_answer') or "(blank)"),
+                         wraplength=700, justify='left',
+                         text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=12, pady=(0, 8))
+            ctk.CTkLabel(card, text="Model answer:", font=ctk.CTkFont(size=11, weight="bold"),
+                         text_color=self.GREEN).pack(anchor='w', padx=12)
+            model = q.get('model_answer', '')
+            if model:
+                ctk.CTkLabel(card, text=model, wraplength=700, justify='left',
+                             text_color=self.TEXT_SECONDARY).pack(anchor='w', padx=12, pady=(0, 8))
+
+            vars_ = []
+            rubric_items = q.get('rubric', [])
+            if rubric_items:
+                ctk.CTkLabel(card, text="Check each key point you covered:",
+                             font=ctk.CTkFont(size=10, weight="bold"),
+                             text_color=self.YELLOW).pack(anchor='w', padx=12, pady=(0, 2))
+                for item in rubric_items:
+                    v = ctk.BooleanVar(value=False)
+                    ctk.CTkCheckBox(card, text=item, variable=v,
+                                    fg_color=self.BG_DARK, text_color=self.TEXT_PRIMARY,
+                                    button_color=self.GREEN).pack(anchor='w', padx=18, pady=1)
+                    vars_.append(v)
+            self._rubric_vars[i] = vars_
+
+        ctk.CTkButton(scroll, text="Finish and see results", height=40,
+                      font=ctk.CTkFont(size=13, weight="bold"),
+                      fg_color=self.GREEN, hover_color="#16a34a",
+                      command=self._grade_exam).pack(pady=15)
 
     def _grade_exam(self):
         time_taken = int(self.time_var.get()) * 60 - self.timer_seconds
@@ -441,20 +505,35 @@ class ExamView(ctk.CTkFrame):
                 saved = q.get('_saved_answer', '')
                 q['user_answer'] = saved if saved else "No answer"
                 q['graded'] = (saved == q['correct'])
+                score += 1 if q['graded'] else 0
+                # Feed SM-2 only on wrong answers (wrong = strong signal of weakness)
+                if not q['graded']:
+                    self.db.record_review(
+                        q.get('subject', self.subject_name), q.get('topic', ''),
+                        q['question'], q.get('answer', ''),
+                        quality=2, source="exam")  # AGAIN
             else:
-                # FRQ — keyword/length match
-                answer = q.get('_saved_answer', '') or ''
-                q['user_answer'] = answer
-                if len(answer) > 20:
-                    keywords = self._extract_keywords(q.get('model_answer', ''))
-                    user_lower = answer.lower()
-                    kw_matches = sum(1 for kw in keywords if kw in user_lower)
-                    q['graded'] = kw_matches >= 1 and len(answer) > 50
+                # FRQ — self-grade from rubric
+                vars_ = self._rubric_vars.get(i, [])
+                ticked = sum(v.get() for v in vars_)
+                rubric_len = len(vars_) if vars_ else 1
+                credit = ticked / rubric_len
+                q['user_answer'] = q.get('_saved_answer') or ''
+                q['graded'] = bool(vars_) and ticked / len(vars_) >= 0.6
+                q['credit'] = credit
+                if q['user_answer']:
+                    # Feed SM-2 scheduler
+                    self.db.record_review(
+                        q.get('subject', self.subject_name), q.get('topic', ''),
+                        q['question'], q.get('model_answer', ''),
+                        quality_from_credit(credit), source="exam")
                 else:
                     q['graded'] = False
+                    q['credit'] = 0.0
 
             if q['graded']:
-                score += 1
+                pts = q.get('points')
+                score += pts if isinstance(pts, int) else 1
 
         pct = round(score / total * 100) if total else 0
 
@@ -465,6 +544,14 @@ class ExamView(ctk.CTkFrame):
                            'user_answer': q['user_answer'],
                            'is_correct': q['graded']} for q in self.exam_questions])
         self.db.log_session("exam", topic=self.qtype_var.get())
+
+        # Refresh mastery scores (in-place on TopicMastery objects)
+        try:
+            refresh_all_mastery(
+                self.vault_data.subjects,
+                lambda subj, topic: self.db.get_review_events(subj, topic))
+        except Exception:
+            pass
 
         # Show results
         for w in self.main_frame.winfo_children():

@@ -7,6 +7,8 @@ import os
 import json
 from dataclasses import dataclass, field, asdict
 from typing import Optional
+from datetime import datetime
+from data.config import resolve_vault_path, resolve_teacher_files_path, resolve_physics_dir
 
 @dataclass
 class TopicMastery:
@@ -15,6 +17,9 @@ class TopicMastery:
     coverage: str = ""
     notes: str = ""
     last_covered: str = ""
+    baseline: str = ""               # vault's own rating, remembered once
+    score: Optional[float] = None    # 0-100, None until there's evidence
+    evidence: int = 0                # number of reviews behind the score
 
 @dataclass
 class PhysicsWeek:
@@ -29,6 +34,7 @@ class PhysicsWeek:
 class SubjectArea:
     name: str
     course_id: str = ""
+    description: str = ""  # Human-readable description
     topics: list[TopicMastery] = field(default_factory=list)
     dependencies: dict = field(default_factory=dict)  # topic -> prerequisites
     unlocks: dict = field(default_factory=dict)  # topic -> what it unlocks
@@ -80,11 +86,9 @@ class VaultReader:
 
     def __init__(self, vault_path: str = None):  # type: ignore
         if vault_path is None:
-            home = os.environ.get('USERPROFILE') or os.environ.get('HOME') or r'C:\Users\sprje'
-            vault_path = os.path.join(
-                home,
-                r'Hermes_Work\Obsidian Vault\RW\Teacher Files'
-            )
+            vault_path = resolve_teacher_files_path()
+            if vault_path is None:
+                vault_path = r'C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Teacher Files'
         self.vault_path = vault_path
         self.raw_files = {}
 
@@ -114,19 +118,43 @@ class VaultReader:
         subjects = {}
         current_subject = None
         current_course = None
+        in_other_topics = False
 
         for line in content.split('\n'):
             line = line.strip()
 
-            # Detect course headers
-            if '### ' in line and ('—' in line or '—' in line):
+            # Track section boundaries
+            if '## Other Topics' in line:
+                in_other_topics = True
+                continue
+
+            # Detect course headers (em-dash format for semester courses)
+            if '### ' in line and (' — ' in line or '—' in line):
                 title = line.replace('### ', '').strip()
                 # Extract course code and name
                 parts = title.split(' — ')
                 course_id = parts[0].strip() if parts else title
+                description = ' — '.join(parts[1:]).strip() if len(parts) > 1 else ""
                 current_course = {'id': course_id, 'name': title, 'topics': []}
-                subjects[title] = SubjectArea(name=title, course_id=course_id)
+                subjects[title] = SubjectArea(name=title, course_id=course_id, description=description)
                 current_subject = subjects[title]
+
+            # Also detect non-em-dash headers in "Other Topics" section
+            elif in_other_topics and '### ' in line and '|' not in line and not line.startswith('>') and not line.startswith('---') and not line.startswith('|'):
+                title = line.replace('### ', '').strip()
+                if title:
+                    # Try to extract a course code from the title
+                    import re as _re
+                    code_match = _re.match(r'([A-Z]{2,4}\s+\d{3,4})\s*[-—–]\s*(.*)', title)
+                    if code_match:
+                        course_id = code_match.group(1).strip()
+                        description = code_match.group(2).strip()
+                    else:
+                        # Use the title itself as course_id and strip "(Self-Study)" for description
+                        course_id = title
+                        description = title.replace(' (Self-Study)', '').replace(' (Personal Interest)', '').strip()
+                    subjects[title] = SubjectArea(name=title, course_id=course_id, description=description)
+                    current_subject = subjects[title]
 
             # Parse table rows
             elif '|' in line and current_subject and 'Topic' not in line and '---' not in line:
@@ -257,11 +285,9 @@ class VaultReader:
 
     def _parse_physics_weeks(self) -> list[PhysicsWeek]:
         """Parse PHY 2048 weekly notes from RW/Physics/Calc/ folder."""
-        home = os.environ.get('USERPROFILE') or os.environ.get('HOME') or r'C:\Users\sprje'
-        physics_dir = os.path.join(
-            home,
-            r'Hermes_Work\Obsidian Vault\RW\Physics\Calc'
-        )
+        physics_dir = resolve_physics_dir()
+        if physics_dir is None:
+            physics_dir = r'C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Physics\Calc'
         weeks = []
         if not os.path.isdir(physics_dir):
             return weeks

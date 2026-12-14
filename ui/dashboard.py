@@ -100,6 +100,15 @@ class DashboardView(ctk.CTkFrame):
                       text_color=self.TEXT_SECONDARY).pack(pady=(2, 6))
 
     def _build_subject_cards(self):
+        # Refresh mastery scores from review history
+        try:
+            from data.mastery import refresh_all_mastery
+            refresh_all_mastery(
+                self.vault_data.subjects,
+                lambda subj, topic: self.db.get_review_events(subj, topic))
+        except Exception:
+            pass
+
         header = ctk.CTkLabel(self.main_canvas, text="Courses",
                                font=ctk.CTkFont(size=15, weight="bold", family="Segoe UI"),
                                text_color=self.TEXT, anchor='w')
@@ -367,8 +376,4 @@ class DashboardView(ctk.CTkFrame):
             else:
                 break
         if p and hasattr(p, '_show_view'):
-            for name, subj in self.vault_data.subjects.items():
-                if hasattr(subj, 'course_id') and subj.course_id == 'PHY-2048':
-                    p._show_view("physics_weeks", subject_name)
-                    return
-            p._show_view("subject_detail", subject_name)
+            p._show_view("subject_detail", subject=subject_name)

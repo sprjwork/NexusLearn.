@@ -5,12 +5,15 @@ Pulls real questions/answers from physics lecture slides in Obsidian vault.
 import customtkinter as ctk
 import os
 import sys
+import hashlib
 import random
 from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
+from data.srs import quality_from_credit, make_card_key
 from data.physics_content import PhysicsContentGenerator
+from data.mastery import refresh_all_mastery
 
 
 class FlashcardView(ctk.CTkFrame):
@@ -121,53 +124,49 @@ class FlashcardView(ctk.CTkFrame):
 
     def _refresh_due_cards(self):
         """Load due cards and display first one."""
-        # Filter by selected subject for database lookups
-        if self.subject_name != "All":
-            due_cards = self.db.get_due_cards_by_subject(self.subject_name)
+        due = (self.db.get_due_cards_by_subject(self.subject_name)
+               if self.subject_name != "All" else self.db.get_due_cards())
+
+        if not due:
+            new = self._next_new_cards(limit=1)
+            if not new:
+                self._show_no_due()
+                return
+            card = new[0]
+            data = {'topic': card.topic, 'subject': self.subject_name,
+                    'question': card.question, 'answer': card.answer,
+                    'interval': 0, 'ease': 2.5, 'repetitions': 0, 'lapses': 0}
         else:
-            due_cards = self.db.get_due_cards()
+            c = due[0]
+            data = {'topic': c['topic'], 'subject': c['subject'],
+                    'question': c['question'], 'answer': c['answer'],
+                    'interval': c['interval'], 'ease': c['ease_factor'],
+                    'repetitions': c['repetitions'], 'lapses': c['lapses']}
 
-        if not due_cards:
-            self._show_no_due()
-            return
-
-        self.due_label.configure(text=f"{len(due_cards)} due")
-
-        # Get first due card
-        card_data = due_cards[0]
-        topic = card_data['topic']
-        subject = card_data['subject']
-
-        # Only show cards from the selected subject
-        if self.subject_name != "All" and subject != self.subject_name:
-            for c in due_cards:
-                if c['subject'] == self.subject_name:
-                    card_data = c
-                    topic = c['topic']
-                    subject = c['subject']
-                    break
-
-        # Generate question/answer for this topic
-        question, answer = self._generate_flashcard(topic, subject)
-        self.current_card = {
-            'topic': topic,
-            'subject': subject,
-            'question': question,
-            'answer': answer,
-            'interval': card_data['interval'],
-            'ease': card_data['ease_factor'],
-            'repetitions': card_data['repetitions'],
-            'lapses': card_data['lapses'],
-            'next_review': card_data['next_review'],
-        }
+        self.due_label.configure(text=f"{len(due)} due")
+        self.current_card = data
         self.cards_reviewed = 0
         self._show_card()
 
+    def _next_new_cards(self, limit):
+        """Generate new cards that don't have a known_card_key yet."""
+        known = self.db.known_card_keys()
+        fresh = []
+        for c in self.current_gen.generate_flashcards(500):
+            k = make_card_key(self.subject_name, c.question)
+            if k not in known:
+                fresh.append(c)
+                if len(fresh) >= limit:
+                    break
+        return fresh[:limit]
+
     def _generate_flashcard(self, topic, subject):
-        """Generate a question/answer pair from real physics content."""
+        """Generate a question/answer pair from real physics content (deterministic per topic)."""
+        seed = int(hashlib.md5(f"{subject}:{topic}".encode()).hexdigest(), 16)
+        rng = random.Random(seed)
         cards = self.current_gen.generate_flashcards(50)
         if cards:
-            card = random.choice(cards)
+            card = rng.choice(cards)
             return card.question, card.answer
         question = f"Explain the concept of {topic}."
         answer = f"{topic}\n\nA fundamental concept in this subject.\nKey Points:\n  • Core principle: Understand the underlying mechanism\n  • Applications: Used in practical problem-solving\n  • Connections: Links to multiple related topics"
@@ -276,31 +275,35 @@ class FlashcardView(ctk.CTkFrame):
                                 text_color=self.TEXT_MUTED)
             hint.pack(side='left', padx=1)
 
-    def _rate_card(self, rating):
-        """Rate the card and move to next."""
-        quality = [2, 3, 4, 5][rating]  # Sm2 quality: 0-5
-        self.current_card['rating'] = rating
+    RATING_QUALITY = [2, 3, 4, 5]  # Again, Hard, Good, Easy
 
-        # Review the card in database
-        self.db.review_flashcard_by_topic(
-            self.current_card['topic'],
-            self.current_card['subject'],
-            quality
-        )
+    def _rate_card(self, rating):
+        """Rate the card (self-grade) and move to next."""
+        c = self.current_card
+        self.db.record_review(
+            c['subject'], c['topic'], c['question'], c['answer'],
+            self.RATING_QUALITY[rating], source="flashcard")
 
         self.cards_reviewed += 1
         self.session_streak += 1
 
+        # Refresh mastery scores (in-place on TopicMastery objects)
+        try:
+            refresh_all_mastery(
+                self.vault_data.subjects,
+                lambda subj, topic: self.db.get_review_events(subj, topic))
+        except Exception:
+            pass  # non-critical
+
         # Show confirmation
         ratings_text = ["Needs review", "Hard", "Good", "Easy"]
-        next_interval = [0, 4, 7, 14][rating]
         ctk.CTkButton(
             self.rating_frame,
-            text=f"✓ {ratings_text[rating]} → {self._format_interval(next_interval)}",
+            text=f"✓ {ratings_text[rating]}",
             font=ctk.CTkFont(size=11),
             fg_color=self.BG_HOVER,
             hover_color=self.BG_CARD,
-            width=220,
+            width=180,
             height=35,
             command=lambda: self._refresh_due_cards()
         ).pack(side='left', padx=5)

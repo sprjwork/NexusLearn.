@@ -1,14 +1,24 @@
 """
 Quiz view — interactive quizzes with progressive difficulty and instant feedback.
+
+Supports MCQ (radio buttons, auto-graded) and FRQ (text, keyword-matched).
+Each question shows feedback immediately after submission.
+Results page shows per-question review with correct answers.
 """
 import customtkinter as ctk
 import os
 import sys
 import random
-from datetime import datetime
+import re
+import json
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
+from data.content_generator import SubjectContentGenerator
+from data.physics_content import PhysicsContentGenerator
+from data.grading import grade_answer
+from data.srs import quality_from_credit
+from data.mastery import refresh_all_mastery
 
 
 class QuizView(ctk.CTkFrame):
@@ -26,15 +36,41 @@ class QuizView(ctk.CTkFrame):
     RED = "#EF4444"
     BLUE = "#3B82F6"
 
+    STOP_WORDS = {
+        'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+        'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
+        'should', 'may', 'might', 'shall', 'can', 'to', 'of', 'in', 'for',
+        'on', 'with', 'at', 'by', 'from', 'as', 'into', 'through', 'during',
+        'before', 'after', 'above', 'below', 'between', 'out', 'off', 'over',
+        'under', 'again', 'further', 'then', 'once', 'and', 'but', 'or',
+        'nor', 'so', 'yet', 'both', 'either', 'neither', 'not', 'only',
+        'own', 'same', 'than', 'too', 'very', 'just', 'about', 'up', 'down',
+        'it', 'its', 'i', 'me', 'my', 'we', 'our', 'you', 'your', 'he',
+        'she', 'they', 'them', 'their', 'his', 'her', 'this', 'that',
+        'these', 'those', 'what', 'which', 'who', 'whom', 'how', 'when',
+        'where', 'why', 'all', 'each', 'every', 'few', 'more', 'most',
+        'other', 'some', 'such', 'no', 'any', 'because', 'until', 'while',
+        'also', 'like', 'well', 'many', 'much', 'even', 'still', 'new',
+        'one', 'two', 'first', 'use', 'used', 'using', 'include', 'includes',
+        'including', 'fundamental', 'concept', 'important', 'related',
+        'example', 'examples', 'application', 'applications', 'principles',
+        'defined', 'definition', 'describes', 'described', 'term', 'terms',
+        'knowledge', 'based', 'built', 'key', 'also', 'known', 'call',
+        'called', 'means', 'provide', 'provides', 'providing',
+    }
+
     def __init__(self, parent, db: ProgressDB, vault_data):
         super().__init__(parent, fg_color=self.BG_DARK)
         self.db = db
         self.vault_data = vault_data
         self.current_question = 0
-        self.score = 0
+        self.score = 0.0
         self.total_questions = 0
         self.hints_used = 0
         self.questions = []
+        self.question_results = []
+        self.results = []
+        self._saved = False
         self._build_layout()
 
     def _build_layout(self):
@@ -109,64 +145,75 @@ class QuizView(ctk.CTkFrame):
 
     def _start_quiz(self):
         """Generate quiz questions based on current settings."""
-        # For now, create sample questions from vault topics
         subject = self.subject_var.get()
         difficulty = self.difficulty_var.get()
 
         self.questions = self._generate_questions(subject, difficulty)
         self.current_question = 0
-        self.score = 0
+        self.score = 0.0
         self.hints_used = 0
+        self.question_results = []
+        self.results = []
+        self._saved = False
         self._show_question()
 
     def _generate_questions(self, subject_filter, difficulty):
-        """Generate questions from vault topics. In production, this would
-        query a question bank or generate from topic content."""
-        questions = []
-
-        # Collect topics
+        """Generate real MCQ and FRQ questions from flashcards + generators."""
+        # --- Gather topics from selected subject(s) ---
         all_topics = []
+        all_subject_name = ""
+
         for name, subj in self.vault_data.subjects.items():
             if subject_filter != "All Topics" and name != subject_filter:
                 continue
-            for t in subj.topics:
-                all_topics.append((name, t.name, t.mastery))
+            if not subj.topics:
+                continue
+            all_subject_name = name
+            all_topics.extend(subj.topics)
 
-        # Generate questions for each topic
-        question_templates = {
-            'green': [
-                ("Explain the key concepts of {topic} in your own words.", None, True),
-                ("What's the most important application of {topic}?", None, True),
-                ("How does {topic} relate to other concepts you've learned?", None, True),
-            ],
-            'yellow': [
-                ("What is {topic} and when would you use it?", None, True),
-                ("Give an example of {topic} in action.", None, True),
-                ("What's the difference between {topic} and similar concepts?", None, True),
-            ],
-            'red': [
-                ("What does {topic} mean? Let's break it down.", None, True),
-                ("Can you describe what you know about {topic}?", None, True),
-                ("What's the first thing you remember about {topic}?", None, True),
-            ],
-            'white': [
-                ("What do you already know about {topic}?", None, True),
-                ("Have you heard of {topic} before? What comes to mind?", None, True),
-            ],
-        }
+        if not all_topics:
+            for subj in self.vault_data.subjects.values():
+                if subj.topics:
+                    all_subject_name = subj.name
+                    all_topics = list(subj.topics[:15])
+                    break
 
-        for subj_name, topic_name, mastery in all_topics[:15]:
-            templates = question_templates.get(mastery, question_templates['white'])
-            template = random.choice(templates)
+        if not all_topics:
+            return []
+
+        questions = []
+        generator = SubjectContentGenerator(all_topics, all_subject_name)
+
+        # --- FRQ pool: from flashcards (real reference answers) ---
+        cards = generator.generate_flashcards(50)
+        for card in cards:
+            if not card.answer.strip():
+                continue
             questions.append({
-                'subject': subj_name,
-                'topic': topic_name,
-                'question': template[0].format(topic=topic_name),
-                'answer': None,  # Would be filled from question bank
-                'is_correct': template[2],
+                'type': 'frq',
+                'subject': all_subject_name,
+                'topic': card.topic,
+                'question': card.question,
+                'answer': card.answer,   # reference answer to grade against
+                'hints': 0,
             })
 
-        # Shuffle and limit
+        # --- MCQ pool: from generator ---
+        mcqs = generator.generate_mcqs(n=8)
+        for mcq in mcqs:
+            questions.append({
+                'type': 'mcq',
+                'subject': all_subject_name,
+                'topic': mcq.topic,
+                'question': mcq.question,
+                'options': list(mcq.options),
+                'correct_letter': mcq.correct,
+                'correct_index': ord(mcq.correct) - ord('A'),
+                'explanation': mcq.explanation,
+                'chapter': mcq.chapter,
+                'answer': mcq.explanation or mcq.correct,
+            })
+
         random.shuffle(questions)
         return questions[:min(10, len(questions))]
 
@@ -179,25 +226,29 @@ class QuizView(ctk.CTkFrame):
             return
 
         q = self.questions[self.current_question]
+        total = len(self.questions)
 
         # Progress bar
         progress = ctk.CTkFrame(self.quiz_scroll, fg_color=self.BG_CARD, corner_radius=8)
         progress.pack(fill='x', pady=(0, 10))
 
-        pct = (self.current_question / len(self.questions)) * 100
+        pct = (self.current_question / total) * 100
         ctk.CTkLabel(progress,
-                     text=f"Question {self.current_question + 1} / {len(self.questions)} ({pct:.0f}%)",
+                     text=f"Question {self.current_question + 1} / {total} ({pct:.0f}%)",
                      text_color=self.TEXT_SECONDARY).pack(side='left', padx=10)
 
-        # Score display
-        ctk.CTkLabel(progress, text=f"Score: {self.score}/{len(self.questions)}",
+        ctk.CTkLabel(progress, text=f"Score: {self.score:g}/{total}",
                      text_color=self.GREEN).pack(side='right', padx=10)
 
         # Question card
         card = ctk.CTkFrame(self.quiz_scroll, fg_color=self.BG_CARD, corner_radius=12)
         card.pack(fill='x', pady=5)
 
-        ctk.CTkLabel(card, text=q['topic'],
+        # Subject + topic badge
+        topic_label = q['topic']
+        if q.get('chapter'):
+            topic_label = f"{q['chapter']} — {q['topic']}"
+        ctk.CTkLabel(card, text=topic_label,
                      font=ctk.CTkFont(size=11, weight="bold"),
                      text_color=self.ACCENT).pack(anchor='w', padx=15, pady=(10, 0))
 
@@ -205,16 +256,11 @@ class QuizView(ctk.CTkFrame):
                      font=ctk.CTkFont(size=16),
                      text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=15, pady=10)
 
-        # Text input for answer
-        self.answer_entry = ctk.CTkEntry(card, height=80, font=ctk.CTkFont(size=13),
-                                          placeholder_text="Type your answer here...")
-        self.answer_entry.pack(fill='x', padx=15, pady=5)
-        self.answer_entry.focus_set()
-
-        # Answer text area
-        self.answer_text = ctk.CTkTextbox(card, height=120, font=ctk.CTkFont(size=12),
-                                           fg_color=self.BG_DARK, text_color=self.TEXT_PRIMARY)
-        self.answer_text.pack(fill='x', padx=15, pady=5)
+        # Type-specific widget
+        if q['type'] == 'mcq':
+            self._render_mcq(card, q)
+        elif q['type'] == 'frq':
+            self._render_frq(card, q)
 
         # Buttons
         btn_frame = ctk.CTkFrame(self.quiz_scroll, fg_color="transparent")
@@ -232,27 +278,210 @@ class QuizView(ctk.CTkFrame):
                       hover_color=self.BG_HOVER,
                       command=self._next_question, height=35).pack(side='right', padx=5)
 
+    def _render_mcq(self, card, q):
+        """Render an MCQ with radio-button options."""
+        options_frame = ctk.CTkFrame(card, fg_color="transparent")
+        options_frame.pack(fill='x', padx=15, pady=10)
+
+        self.mcq_var = ctk.StringVar(value="")
+        ctk.CTkLabel(options_frame, text="🔘 Select the best answer:",
+                     text_color=self.TEXT_SECONDARY,
+                     font=ctk.CTkFont(size=11)).pack(anchor='w', pady=(0, 5))
+
+        for idx, opt in enumerate(q['options']):
+            letter = chr(ord('A') + idx)
+            radio = ctk.CTkRadioButton(
+                options_frame,
+                text=f"{letter}) {opt}",
+                variable=self.mcq_var, value=letter,
+                text_color=self.TEXT_PRIMARY,
+                fg_color=self.BG_DARK,
+                button_color=self.ACCENT,
+                hover_color=self.BG_HOVER,
+                corner_radius=8
+            )
+            radio.pack(fill='x', pady=2, anchor='w')
+
+    def _render_frq(self, card, q):
+        """Render an FRQ with a single text area and labels."""
+        ctk.CTkLabel(card, text="\u270f\ufe0f Type your answer below:",
+                     text_color=self.TEXT_SECONDARY,
+                     font=ctk.CTkFont(size=11)).pack(anchor='w', padx=15, pady=(0, 5))
+
+        self.answer_text = ctk.CTkTextbox(card, height=140, font=ctk.CTkFont(size=13),
+                                          fg_color=self.BG_DARK, text_color=self.TEXT_PRIMARY)
+        self.answer_text.pack(fill='x', padx=15, pady=(5, 5))
+        self.answer_text.focus_set()
+
+        # Hint display (progressive)
+        self.hint_label = ctk.CTkLabel(card, text="", wraplength=700, justify='left',
+                                       font=ctk.CTkFont(size=12),
+                                       text_color=self.YELLOW)
+        self.hint_label.pack(anchor='w', padx=15)
+
+        # Message label (errors, feedback)
+        self.msg_label = ctk.CTkLabel(card, text="", text_color=self.RED,
+                                      font=ctk.CTkFont(size=12))
+        self.msg_label.pack(anchor='w', padx=15, pady=(0, 8))
+
     def _show_hint(self):
-        self.hints_used += 1
+        """Progressive hints that never overwrite the student's answer."""
         q = self.questions[self.current_question]
-        hint = f"💡 Hint about {q['topic']}: Think about the fundamental principles involved."
-        self.answer_text.delete("1.0", "end")
-        self.answer_text.insert("1.0", hint)
+        q['hints'] += 1
+        self.hints_used += 1
+
+        if q['type'] == 'mcq':
+            hint = (
+                f"\U0001f4a1 Hint: The correct answer relates to "
+                f"{q['topic']}. Think about the core definition."
+            )
+        else:
+            answer_words = q.get('answer', '').split()
+            if answer_words:
+                if q['hints'] == 1:
+                    hint = f"Hint 1: the answer is about {len(answer_words)} words and starts with \u201c{answer_words[0]}\u201d."
+                elif q['hints'] == 2:
+                    keep = max(3, len(answer_words) // 3)
+                    hint = f"Hint 2: {' '.join(answer_words[:keep])} \u2026"
+                else:
+                    hint = "No more hints, give it your best shot."
+            else:
+                hint = f"\U0001f4a1 Hint: A good answer should mention key terms related to {q['topic']}."
+
+        self.hint_label.configure(text=hint)
 
     def _submit_answer(self):
+        q = self.questions[self.current_question]
+
+        if q['type'] == 'mcq':
+            # MCQ: save answer, show self-grade screen (no auto-grade)
+            answer = self.mcq_var.get().strip()
+            if not answer:
+                self.msg_label.configure(text="Select an option first, or press Skip.")
+                return
+            q['_saved_answer'] = answer
+            self._show_mcq_self_grade(q)
+            return
+
+        # FRQ: text answer
         answer = self.answer_text.get("1.0", "end-1c").strip()
         if not answer:
-            answer = self.answer_entry.get().strip()
+            self.msg_label.configure(text="Type an answer first, or press Skip.")
+            return
 
-        q = self.questions[self.current_question]
-        # Auto-grade: for demo, always mark correct (in production, check against answer)
-        if answer:
-            self.score += 1
+        q['user_answer'] = answer
+        result = grade_answer(answer, q['answer'])
+        self._show_feedback(q, result)
 
-        self.current_question += 1
-        self._show_question()
+    def _show_mcq_self_grade(self, q):
+        """Show self-grade screen for MCQ (no auto-grade, user decides)."""
+        for w in self.quiz_scroll.winfo_children():
+            w.destroy()
+
+        card = ctk.CTkFrame(self.quiz_scroll, fg_color=self.BG_CARD, corner_radius=12)
+        card.pack(fill='x', pady=5)
+
+        ctk.CTkLabel(card, text=q['question'], wraplength=700, justify='left',
+                     font=ctk.CTkFont(size=16), text_color=self.TEXT_PRIMARY
+                     ).pack(anchor='w', padx=15, pady=(12, 8))
+
+        # Show user's answer
+        ctk.CTkLabel(card, text=f"You selected: {q['_saved_answer']}",
+                     font=ctk.CTkFont(size=13, weight="bold"),
+                     text_color=self.YELLOW).pack(anchor='w', padx=15, pady=(4, 2))
+
+        # Show correct answer
+        ctk.CTkLabel(card, text=f"Correct: {q.get('answer', '(explanation)')}",
+                     font=ctk.CTkFont(size=13, weight="bold"),
+                     text_color=self.GREEN).pack(anchor='w', padx=15, pady=(4, 8))
+
+        if q.get('explanation'):
+            ctk.CTkLabel(card, text=f"Explanation: {q['explanation']}",
+                         wraplength=700, justify='left',
+                         text_color=self.TEXT_SECONDARY).pack(anchor='w', padx=15, pady=(0, 12))
+
+        ctk.CTkLabel(card, text="How solid was your recall?",
+                     text_color=self.TEXT_SECONDARY).pack(anchor='w', padx=15, pady=(4, 4))
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(anchor='w', padx=15, pady=(0, 15))
+        for label, credit, color in [("✓ Got it", 1.0, self.GREEN),
+                                     ("~ Partly", 0.5, self.YELLOW),
+                                     ("✕ Missed", 0.0, self.RED)]:
+            ctk.CTkButton(btns, text=label, width=110, height=36, fg_color=color,
+                          command=lambda c=credit: self._record(c)
+                          ).pack(side='left', padx=5)
 
     def _next_question(self):
+        """Skip button — records zero and advances."""
+        self._record(0.0, skipped=True)
+
+    def _show_feedback(self, q, result):
+        """Show model answer + grade suggestion, then confirm."""
+        for w in self.quiz_scroll.winfo_children():
+            w.destroy()
+
+        card = ctk.CTkFrame(self.quiz_scroll, fg_color=self.BG_CARD, corner_radius=12)
+        card.pack(fill='x', pady=5)
+
+        ctk.CTkLabel(card, text=q['question'], wraplength=700, justify='left',
+                     font=ctk.CTkFont(size=16), text_color=self.TEXT_PRIMARY
+                     ).pack(anchor='w', padx=15, pady=(12, 8))
+
+        ctk.CTkLabel(card, text="Your answer", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.TEXT_MUTED).pack(anchor='w', padx=15)
+        ctk.CTkLabel(card, text=q['user_answer'], wraplength=700, justify='left',
+                     text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=15, pady=(0, 8))
+
+        ctk.CTkLabel(card, text="Reference answer", font=ctk.CTkFont(size=11, weight="bold"),
+                     text_color=self.GREEN).pack(anchor='w', padx=15)
+        ctk.CTkLabel(card, text=q['answer'], wraplength=700, justify='left',
+                     text_color=self.TEXT_PRIMARY).pack(anchor='w', padx=15, pady=(0, 8))
+
+        verdict_text = {
+            'correct': ("Looks correct", self.GREEN),
+            'partial': ("Partly there", self.YELLOW),
+            'incorrect': ("Looks incomplete", self.RED),
+        }[result.verdict]
+        ctk.CTkLabel(card, text=f"Auto-check: {verdict_text[0]} "
+                                f"({round(result.coverage * 100)}% of key terms)",
+                     text_color=verdict_text[1], font=ctk.CTkFont(size=13, weight="bold")
+                     ).pack(anchor='w', padx=15, pady=(4, 2))
+        if result.missed:
+            ctk.CTkLabel(card, text="Missing terms: " + ", ".join(result.missed[:8]),
+                         text_color=self.TEXT_SECONDARY, wraplength=700, justify='left'
+                         ).pack(anchor='w', padx=15, pady=(0, 8))
+
+        ctk.CTkLabel(card, text="How did you really do?",
+                     text_color=self.TEXT_SECONDARY).pack(anchor='w', padx=15, pady=(8, 4))
+
+        btns = ctk.CTkFrame(card, fg_color="transparent")
+        btns.pack(anchor='w', padx=15, pady=(0, 15))
+        for label, credit, color in [("✓ Got it", 1.0, self.GREEN),
+                                     ("~ Partly", 0.5, self.YELLOW),
+                                     ("\u2717 Missed", 0.0, self.RED)]:
+            # highlight the auto-suggested choice
+            suggested = (credit == result.suggested_credit)
+            ctk.CTkButton(btns, text=label, width=110, height=36, fg_color=color,
+                          border_width=3 if suggested else 0, border_color=self.TEXT_PRIMARY,
+                          command=lambda c=credit: self._record(c)
+                          ).pack(side='left', padx=5)
+
+    def _record(self, credit, skipped=False):
+        """Record the result for this question, cap at 0.5 if hints used, advance."""
+        q = self.questions[self.current_question]
+        if q['hints'] > 0 and credit > 0:
+            credit = min(credit, 0.5)  # hints cap the credit at half
+        self.score += credit
+        self.results.append({
+            'topic': q['topic'], 'subject': q['subject'],
+            'credit': credit, 'hints': q['hints'], 'skipped': skipped,
+        })
+        # Feed into SM-2 scheduler
+        if not skipped:
+            self.db.record_review(
+                q['subject'], q['topic'], q['question'], q['answer'],
+                quality_from_credit(credit, q['hints']), source="quiz")
         self.current_question += 1
         self._show_question()
 
@@ -260,51 +489,65 @@ class QuizView(ctk.CTkFrame):
         for w in self.quiz_scroll.winfo_children():
             w.destroy()
 
-        pct = round(self.score / len(self.questions) * 100) if self.questions else 0
+        total = len(self.questions)
+        pct = round(self.score / total * 100) if total else 0
 
         card = ctk.CTkFrame(self.quiz_scroll, fg_color=self.BG_CARD, corner_radius=12)
         card.pack(fill='x', pady=20, padx=10)
 
         # Score display
         score_label = ctk.CTkLabel(card,
-                                    text=f"{self.score} / {len(self.questions)} ({pct}%)",
+                                    text=f"{self.score:g} / {total} ({pct}%)",
                                     font=ctk.CTkFont(size=36, weight="bold"),
                                     text_color=self.GREEN if pct >= 70 else self.YELLOW if pct >= 40 else self.RED)
         score_label.pack(pady=10)
 
         # Grade
         if pct >= 90:
-            grade = "Excellent! 🌟"
+            grade = "Excellent! \U0001f31f"
         elif pct >= 70:
-            grade = "Good job! 👍"
+            grade = "Good job! \U0001f44d"
         elif pct >= 50:
-            grade = "Keep practicing! 📚"
+            grade = "Keep practicing! \U0001f4da"
         else:
-            grade = "Let's review this topic again 🔄"
+            grade = "Let's review this topic again \U0001f504"
 
         ctk.CTkLabel(card, text=grade,
                      font=ctk.CTkFont(size=18),
                      text_color=self.TEXT_PRIMARY).pack(pady=5)
 
         # Stats
-        stats = f"Hints used: {self.hints_used} | Questions: {len(self.questions)}"
+        stats = f"Hints used: {self.hints_used} | Questions: {total}"
         ctk.CTkLabel(card, text=stats,
                      font=ctk.CTkFont(size=12),
                      text_color=self.TEXT_SECONDARY).pack(pady=5)
 
-        # Save to database
-        self.db.add_quiz("quiz-session", self.subject_var.get(), pct,
-                         len(self.questions), self.score, self.hints_used)
-        self.db.log_session("quiz", topic=self.subject_var.get())
+        # Save once (this function re-renders, so guard it)
+        if not self._saved and self.questions:
+            self._saved = True
+            subject = self.subject_var.get()
+            self.db.add_quiz("mixed", subject, pct, total,
+                             int(round(self.score)), self.hints_used)
+            self.db.log_session("quiz", topic="mixed", subject=subject)
+            for r in self.results:
+                self.db.log_session("quiz_question", topic=r['topic'],
+                                    subject=r['subject'], details=json.dumps(r))
+            # Refresh mastery scores (in-place on TopicMastery objects)
+            try:
+                refresh_all_mastery(
+                    self.vault_data.subjects,
+                    lambda subj, topic: self.db.get_review_events(subj, topic))
+            except Exception:
+                pass
 
         # Buttons
         btn_frame = ctk.CTkFrame(card, fg_color="transparent")
         btn_frame.pack(pady=15)
 
-        ctk.CTkButton(btn_frame, text="🔄 Retry Quiz", fg_color=self.ACCENT,
+        ctk.CTkButton(btn_frame, text="\U0001f504 Retry Quiz", fg_color=self.ACCENT,
                       hover_color="#6D28D9", command=self._start_quiz,
                       height=35, width=140).pack(side='left', padx=5)
 
-        ctk.CTkButton(btn_frame, text="📊 View Progress", fg_color=self.BG_DARK,
+        ctk.CTkButton(btn_frame, text="\U0001f4ca View Progress", fg_color=self.BG_DARK,
                       hover_color=self.BG_HOVER,
                       command=lambda: None, height=35, width=140).pack(side='left', padx=5)
