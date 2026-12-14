@@ -1,17 +1,11 @@
 """
 Progress view — detailed progress tracking with charts and analytics.
 """
+import tkinter as tk
 import customtkinter as ctk
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
-from datetime import datetime, timedelta
+from datetime import date
 import os
 import sys
-import numpy as np
-import random
-from io import BytesIO
-from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
@@ -54,16 +48,15 @@ class ProgressView(ctk.CTkFrame):
         self.scroll = ctk.CTkScrollableFrame(self, fg_color=self.BG_DARK)
         self.scroll.pack(fill='both', expand=True, padx=15, pady=10)
 
-        # Overview stats
+        self.refresh()
+
+    def refresh(self):
+        """Rebuild from current data; called each time the view is shown."""
+        for w in self.scroll.winfo_children():
+            w.destroy()
         self._build_overview_stats()
-
-        # Subject mastery
         self._build_subject_mastery()
-
-        # Quiz/exam history
         self._build_activity_history()
-
-        # Study streak
         self._build_streak_chart()
 
     def _build_overview_stats(self):
@@ -78,9 +71,9 @@ class ProgressView(ctk.CTkFrame):
         cards = [
             ("Total Topics", str(total_topics), "📚", self.TEXT_SECONDARY),
             ("Mastered", str(mastered), "✅", self.GREEN),
-            ("Quizzes Taken", str(stats.get('total_quizzes', 0)), "📝", self.ACCENT),
-            ("Exams Completed", str(stats.get('total_exams', 0)), "📋", self.BLUE),
-            ("Flashcards Reviewed", str(stats.get('total_flashcards', 0)), "🃏", self.PURPLE),
+            ("Quizzes Taken", str(stats['quiz_count']), "📝", self.ACCENT),
+            ("Exams Completed", str(stats['exam_count']), "📋", self.BLUE),
+            ("Flashcards Reviewed", str(stats['flashcards_reviewed']), "🃏", self.PURPLE),
         ]
 
         for title, value, icon, color in cards:
@@ -207,53 +200,73 @@ class ProgressView(ctk.CTkFrame):
         frame = ctk.CTkFrame(self.scroll, fg_color=self.BG_CARD, corner_radius=12)
         frame.pack(fill='x', pady=(0, 10), padx=2)
 
-        ctk.CTkLabel(frame, text="Study Consistency (Last 14 Days)",
+        series = self.db.get_daily_activity(14)
+        streak = self.db.get_streak()
+        total = sum(d['cards'] + d['questions'] for d in series)
+        active = sum(1 for d in series if d['cards'] + d['questions'])
+
+        header = ctk.CTkFrame(frame, fg_color="transparent")
+        header.pack(fill='x', padx=15, pady=(12, 4))
+        ctk.CTkLabel(header, text="Study Consistency (Last 14 Days)",
                      font=ctk.CTkFont(size=16, weight="bold"),
-                     text_color=self.TEXT_PRIMARY, anchor='w').pack(
-                         fill='x', padx=15, pady=(12, 8))
+                     text_color=self.TEXT_PRIMARY).pack(side='left')
+        for text, color in (("■ Quiz / exam", self.BLUE), ("■ Flashcards", self.ACCENT)):
+            ctk.CTkLabel(header, text=text, font=ctk.CTkFont(size=11),
+                         text_color=color).pack(side='right', padx=(10, 0))
 
-        # Generate mock activity data
-        fig, ax = plt.subplots(figsize=(6, 2.5), dpi=100)
-        fig.set_facecolor(self.BG_DARK)
-        ax.set_facecolor(self.BG_DARK)
-
-        days = list(range(14))
-        activity = [random.randint(0, 3) for _ in range(14)]  # Mock data
-
-        x = np.array(days)
-        bars = ax.bar(x, activity, width=0.7, color=self.GREEN, alpha=0.7,
-                      edgecolor=self.BORDER, linewidth=0.5)
-
-        # Color inactive days
-        for i, val in enumerate(activity):
-            if val == 0:
-                bars[i].set_color(self.TEXT_MUTED)
-                bars[i].set_alpha(0.3)
-            elif val <= 1:
-                bars[i].set_color(self.YELLOW)
-            elif val >= 2:
-                bars[i].set_color(self.GREEN)
-
-        day_labels = ['Mon', '', 'Wed', '', 'Fri', '', 'Sun', '', 'Tue', '', 'Thu', '', 'Sat', '']
-        ax.set_xticks(x)
-        ax.set_xticklabels(day_labels, fontsize=8, color=self.TEXT_MUTED)
-        ax.set_yticks([0, 1, 2, 3])
-        ax.set_yticklabels(['0', '1', '2+', '3+'], fontsize=8, color=self.TEXT_MUTED)
-
-        ax.spines['top'].set_visible(False)
-        ax.spines['right'].set_visible(False)
-        ax.spines['left'].set_color(self.BORDER)
-        ax.spines['bottom'].set_color(self.BORDER)
-
-        # Show streak as text summary (CTkImage broken in this env)
-        avg_activity = sum(activity) / len(activity) if activity else 0
-        streak_msg = f"📅 Last 14 days: avg {avg_activity:.1f} sessions/day"
-        if max(activity) >= 2:
-            streak_msg += " — 🟢 active"
-        elif avg_activity > 0:
-            streak_msg += " — 🟡 building"
+        if total:
+            msg = f"🔥 {streak}-day streak  ·  {active} of 14 days active  ·  {total} items studied"
         else:
-            streak_msg += " — 🔴 no data yet"
-        ctk.CTkLabel(frame, text=streak_msg,
-                      font=ctk.CTkFont(size=12, family="Segoe UI"),
-                      text_color=self.TEXT_SECONDARY).pack(fill='x', padx=15, pady=(4, 8))
+            msg = ("No activity in the last 14 days yet. "
+                   "Review a few flashcards or take a quiz to start your chart.")
+            if streak:
+                msg = f"🔥 {streak}-day streak  ·  " + msg
+        ctk.CTkLabel(frame, text=msg, font=ctk.CTkFont(size=12),
+                     text_color=self.TEXT_SECONDARY, anchor='w').pack(
+                         fill='x', padx=15, pady=(0, 6))
+
+        canvas = tk.Canvas(frame, height=170, bg=self.BG_CARD, highlightthickness=0)
+        canvas.pack(fill='x', padx=15, pady=(0, 12))
+        canvas.bind("<Configure>", lambda e: self._draw_activity(canvas, series))
+
+    def _draw_activity(self, canvas, series):
+        canvas.delete("all")
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        if w < 100:
+            return
+        left, right, top, bottom = 30, 8, 20, 28
+        plot_w, plot_h = w - left - right, h - top - bottom
+        base = h - bottom
+        peak = max(max(d['cards'] + d['questions'] for d in series), 1)
+        slot = plot_w / len(series)
+        bar_w = slot * 0.62
+        small = ("Segoe UI", 8)
+
+        # gridlines + y labels
+        canvas.create_line(left, base, w - right, base, fill=self.BORDER)
+        for frac in (0.5, 1.0):
+            y = base - plot_h * frac
+            canvas.create_line(left, y, w - right, y, fill=self.BORDER, dash=(2, 4))
+            canvas.create_text(left - 5, y, text=str(round(peak * frac)),
+                               anchor='e', fill=self.TEXT_MUTED, font=small)
+
+        today = date.today()
+        for i, d in enumerate(series):
+            x0 = left + i * slot + (slot - bar_w) / 2
+            x1 = x0 + bar_w
+            y = base
+            for key, color in (('cards', self.ACCENT), ('questions', self.BLUE)):
+                if d[key]:
+                    seg = max(2, plot_h * d[key] / peak)
+                    canvas.create_rectangle(x0, y - seg, x1, y, fill=color, outline="")
+                    y -= seg
+            day_total = d['cards'] + d['questions']
+            if day_total:
+                canvas.create_text((x0 + x1) / 2, y - 8, text=str(day_total),
+                                   fill=self.TEXT_SECONDARY, font=small)
+
+            is_today = d['date'] == today
+            label = d['date'].strftime('%a') if slot >= 34 else d['date'].strftime('%a')[0]
+            canvas.create_text((x0 + x1) / 2, base + 13, text=label,
+                               fill=self.TEXT_PRIMARY if is_today else self.TEXT_MUTED,
+                               font=("Segoe UI", 8, "bold" if is_today else "normal"))

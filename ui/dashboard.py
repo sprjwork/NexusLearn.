@@ -54,7 +54,20 @@ class DashboardView(ctk.CTkFrame):
     def _build_layout(self):
         self.main_canvas = ctk.CTkScrollableFrame(self, fg_color=self.BG)
         self.main_canvas.pack(fill='both', expand=True, padx=28, pady=28)
+        self.refresh()
 
+    def refresh(self):
+        """Rebuild dashboard from current data; called each time the view is shown."""
+        for w in self.main_canvas.winfo_children():
+            w.destroy()
+        self._build_dashboard_header()
+        self._stats_row()
+        self._build_subject_cards()
+        self._build_continue_learning()
+        self._build_knowledge_overview()
+        self._build_recent_activity()
+
+    def _build_dashboard_header(self):
         ctk.CTkLabel(self.main_canvas, text="NexusLearn",
                       font=ctk.CTkFont(size=30, weight="bold", family="Segoe UI"),
                       text_color=self.TEXT).pack(pady=(0, 4))

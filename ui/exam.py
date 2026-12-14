@@ -10,9 +10,10 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
-from data.physics_content import PhysicsContentGenerator
+from data.physics_content import PhysicsContentGenerator, make_generator
 from data.srs import quality_from_credit
 from data.mastery import refresh_all_mastery
+from data.keys import normalize_subject, MIXED_TOPIC
 
 
 class ExamView(ctk.CTkFrame):
@@ -198,16 +199,7 @@ class ExamView(ctk.CTkFrame):
 
     def _make_generator(self, subject_name: str):
         """Create a content generator filtered to the given subject."""
-        if subject_name == "All":
-            all_topics = []
-            for subj_name, subj in self.vault_data.subjects.items():
-                for t in subj.topics:
-                    all_topics.append(t)
-            return PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
-        else:
-            subj = self.vault_data.subjects.get(subject_name)
-            topics = subj.topics if subj else []
-            return PhysicsContentGenerator(topics=topics, subject_name=subject_name)
+        return make_generator(self.vault_data, subject_name)
 
     def _generate_questions(self):
         """Generate exam questions from physics lecture slides."""
@@ -220,7 +212,7 @@ class ExamView(ctk.CTkFrame):
             for mcq in mcqs:
                 self.exam_questions.append({
                     'type': 'MCQ',
-                    'subject': self.subject_name,
+                    'subject': mcq.chapter if hasattr(mcq, 'chapter') and mcq.chapter else self.subject_name,
                     'topic': mcq.topic,
                     'question': mcq.question,
                     'options': mcq.options[:4],
@@ -235,7 +227,7 @@ class ExamView(ctk.CTkFrame):
             for frq in frqs:
                 self.exam_questions.append({
                     'type': 'FRQ',
-                    'subject': self.subject_name,
+                    'subject': frq.chapter if hasattr(frq, 'chapter') and frq.chapter else self.subject_name,
                     'topic': frq.topic,
                     'question': frq.question,
                     'model_answer': frq.model_answer,
@@ -500,50 +492,61 @@ class ExamView(ctk.CTkFrame):
         score = 0
         total = len(self.exam_questions)
 
-        for i, q in enumerate(self.exam_questions):
-            if q['type'] == 'MCQ':
-                saved = q.get('_saved_answer', '')
-                q['user_answer'] = saved if saved else "No answer"
-                q['graded'] = (saved == q['correct'])
-                score += 1 if q['graded'] else 0
-                # Feed SM-2 only on wrong answers (wrong = strong signal of weakness)
-                if not q['graded']:
-                    self.db.record_review(
-                        q.get('subject', self.subject_name), q.get('topic', ''),
-                        q['question'], q.get('answer', ''),
-                        quality=2, source="exam")  # AGAIN
-            else:
-                # FRQ — self-grade from rubric
-                vars_ = self._rubric_vars.get(i, [])
-                ticked = sum(v.get() for v in vars_)
-                rubric_len = len(vars_) if vars_ else 1
-                credit = ticked / rubric_len
-                q['user_answer'] = q.get('_saved_answer') or ''
-                q['graded'] = bool(vars_) and ticked / len(vars_) >= 0.6
-                q['credit'] = credit
-                if q['user_answer']:
-                    # Feed SM-2 scheduler
-                    self.db.record_review(
-                        q.get('subject', self.subject_name), q.get('topic', ''),
-                        q['question'], q.get('model_answer', ''),
-                        quality_from_credit(credit), source="exam")
+        with self.db.transaction():
+            for i, q in enumerate(self.exam_questions):
+                if q['type'] == 'MCQ':
+                    saved = q.get('_saved_answer', '')
+                    q['user_answer'] = saved if saved else "No answer"
+                    q['graded'] = (saved == q['correct'])
+                    score += 1 if q['graded'] else 0
+                    # Feed SM-2 only on wrong answers (wrong = strong signal of weakness)
+                    if not q['graded']:
+                        self.db.record_review(
+                            q.get('subject', self.subject_name), q.get('topic', ''),
+                            q['question'], q.get('answer', ''),
+                            quality=2, source="exam")  # AGAIN
                 else:
-                    q['graded'] = False
-                    q['credit'] = 0.0
+                    # FRQ — self-grade from rubric
+                    vars_ = self._rubric_vars.get(i, [])
+                    ticked = sum(v.get() for v in vars_)
+                    rubric_len = len(vars_) if vars_ else 1
+                    credit = ticked / rubric_len
+                    q['user_answer'] = q.get('_saved_answer') or ''
+                    q['graded'] = bool(vars_) and ticked / len(vars_) >= 0.6
+                    q['credit'] = credit
+                    if q['user_answer']:
+                        # Feed SM-2 scheduler
+                        self.db.record_review(
+                            q.get('subject', self.subject_name), q.get('topic', ''),
+                            q['question'], q.get('model_answer', ''),
+                            quality_from_credit(credit), source="exam")
+                    else:
+                        q['graded'] = False
+                        q['credit'] = 0.0
 
-            if q['graded']:
-                pts = q.get('points')
-                score += pts if isinstance(pts, int) else 1
+                if q['graded']:
+                    pts = q.get('points')
+                    score += pts if isinstance(pts, int) else 1
 
         pct = round(score / total * 100) if total else 0
 
         # Save to database
-        self.db.add_exam("exam-session", self.qtype_var.get(), pct,
-                         total, score, time_taken,
-                         [{'question': q['question'], 'type': q['type'],
-                           'user_answer': q['user_answer'],
-                           'is_correct': q['graded']} for q in self.exam_questions])
-        self.db.log_session("exam", topic=self.qtype_var.get())
+        subject = normalize_subject(self.subject_name)
+        topics = {q['topic'] for q in self.exam_questions}
+        topic = topics.pop() if len(topics) == 1 else MIXED_TOPIC
+        qtype = self.qtype_var.get()
+        self.db.save_exam_session(
+            topic, subject, pct,
+            total, score, time_taken,
+            answers=[{'question': q['question'], 'type': q['type'],
+                      'user_answer': q['user_answer'],
+                      'is_correct': q['graded']} for q in self.exam_questions],
+            qtype=qtype,
+            results=[
+                {'subject': q['subject'], 'topic': q['topic'], 'question': q['question'],
+                 'credit': q.get('credit', 1.0 if q['graded'] else 0.0),
+                 'skipped': q['user_answer'] in ('', 'No answer')}
+                for q in self.exam_questions])
 
         # Refresh mastery scores (in-place on TopicMastery objects)
         try:

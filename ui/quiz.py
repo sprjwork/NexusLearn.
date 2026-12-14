@@ -19,6 +19,7 @@ from data.physics_content import PhysicsContentGenerator
 from data.grading import grade_answer
 from data.srs import quality_from_credit
 from data.mastery import refresh_all_mastery
+from data.keys import normalize_subject, MIXED_TOPIC
 
 
 class QuizView(ctk.CTkFrame):
@@ -471,11 +472,12 @@ class QuizView(ctk.CTkFrame):
         """Record the result for this question, cap at 0.5 if hints used, advance."""
         q = self.questions[self.current_question]
         if q['hints'] > 0 and credit > 0:
-            credit = min(credit, 0.5)  # hints cap the credit at half
+            credit = min(credit, 0.5)
         self.score += credit
         self.results.append({
-            'topic': q['topic'], 'subject': q['subject'],
-            'credit': credit, 'hints': q['hints'], 'skipped': skipped,
+            'subject': q['subject'], 'topic': q['topic'],
+            'question': q['question'], 'credit': credit,
+            'hints': q['hints'], 'skipped': skipped,
         })
         # Feed into SM-2 scheduler
         if not skipped:
@@ -525,13 +527,12 @@ class QuizView(ctk.CTkFrame):
         # Save once (this function re-renders, so guard it)
         if not self._saved and self.questions:
             self._saved = True
-            subject = self.subject_var.get()
-            self.db.add_quiz("mixed", subject, pct, total,
-                             int(round(self.score)), self.hints_used)
-            self.db.log_session("quiz", topic="mixed", subject=subject)
-            for r in self.results:
-                self.db.log_session("quiz_question", topic=r['topic'],
-                                    subject=r['subject'], details=json.dumps(r))
+            subject = normalize_subject(self.subject_var.get())
+            topics = {r['topic'] for r in self.results}
+            topic = topics.pop() if len(topics) == 1 else MIXED_TOPIC
+
+            self.db.save_quiz_session(topic, subject, pct, len(self.questions),
+                                      round(self.score), self.hints_used, self.results)
             # Refresh mastery scores (in-place on TopicMastery objects)
             try:
                 refresh_all_mastery(

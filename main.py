@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from data.vault_reader import VaultReader
 from data.db import ProgressDB
+from data.config import resolve_teacher_files_path
 from ui.dashboard import DashboardView
 from ui.quiz import QuizView
 from ui.exam import ExamView
@@ -68,7 +69,10 @@ class NexusLearn(ctk.CTk):
 
     def _load_data(self):
         """Load vault data and initialize database."""
-        vault_path = r"C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Teacher Files"
+        vault_path = resolve_teacher_files_path()
+        if vault_path is None:
+            vault_path = r"C:\Users\sprje\Hermes_Work\Obsidian Vault\RW\Teacher Files"
+            print(f"  Warning: Could not resolve vault path, falling back to default")
         db_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nexus_learn.db")
 
         print("Loading vault data...")
@@ -264,17 +268,34 @@ class NexusLearn(ctk.CTk):
 
         # Hide all views first
         for widget in self.content_frame.winfo_children():
-            widget.pack_forget()
+            # Only destroy subject_detail views — prevents accumulation
+            # when rapidly opening/closing different subjects
+            if getattr(widget, '_is_subject_detail', False):
+                try:
+                    widget.destroy()
+                except Exception:
+                    pass
+            else:
+                widget.pack_forget()
 
         # Get or build the target view
-        if view_name in self._views:
-            target = self._views[view_name]
-        elif view_name == "subject_detail":
+        if view_name == "subject_detail":
             from ui.subject_detail import SubjectDetailView
-            if "subject_detail" not in self._views:
-                self._views["subject_detail"] = SubjectDetailView(
-                    self.content_frame, self.db, self.vault_data, topic)
-            target = self._views["subject_detail"]
+            # Always create a fresh instance — old ones are destroyed above
+            subj = str(subject or topic or "Unknown")
+            target = SubjectDetailView(self.content_frame, self.db, self.vault_data, subj)
+        elif view_name in self._views:
+            target = self._views[view_name]
+            # Update subject-specific views with new data
+            if view_name == "quiz" and topic and subject:
+                if hasattr(target, "load_quiz_for"):
+                    target.load_quiz_for(topic, subject)
+            elif view_name == "flashcards" and topic and subject:
+                if hasattr(target, "load_flashcards_for"):
+                    target.load_flashcards_for(topic, subject)
+            elif view_name == "exam" and topic and subject:
+                if hasattr(target, "load_exam_for"):
+                    target.load_exam_for(topic, subject)
         elif view_name == "physics_weeks":
             from ui.physics_weeks import PhysicsWeeksView
             if "physics_weeks" not in self._views:
@@ -285,6 +306,10 @@ class NexusLearn(ctk.CTk):
             target = self._views["videos"]
         else:
             return
+
+        # Refresh persistent views so they show current data
+        if hasattr(target, "refresh"):
+            target.refresh()
 
         # Show the target view
         target.pack(fill='both', expand=True)
@@ -319,7 +344,7 @@ def main():
     app.protocol("WM_DELETE_WINDOW", app.on_close)
 
     print("NexusLearn starting...")
-    print(f"  Loading Obsidian vault from: C:\\Users\\sprje\\Hermes_Work\\Obsidian Vault\\RW\\Teacher Files")
+    print("  Loading Obsidian vault...")
     print("  Starting UI...")
 
     app.mainloop()

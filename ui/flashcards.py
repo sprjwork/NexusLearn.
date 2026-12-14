@@ -12,8 +12,9 @@ from datetime import datetime, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from data.db import ProgressDB
 from data.srs import quality_from_credit, make_card_key
-from data.physics_content import PhysicsContentGenerator
+from data.physics_content import PhysicsContentGenerator, make_generator
 from data.mastery import refresh_all_mastery
+from data.keys import normalize_subject
 
 
 class FlashcardView(ctk.CTkFrame):
@@ -111,16 +112,7 @@ class FlashcardView(ctk.CTkFrame):
 
     def _make_generator(self, subject_name: str):
         """Create a content generator filtered to the given subject."""
-        if subject_name == "All":
-            all_topics = []
-            for subj_name, subj in self.vault_data.subjects.items():
-                for t in subj.topics:
-                    all_topics.append(t)
-            return PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
-        else:
-            subj = self.vault_data.subjects.get(subject_name)
-            topics = subj.topics if subj else []
-            return PhysicsContentGenerator(topics=topics, subject_name=subject_name)
+        return make_generator(self.vault_data, subject_name)
 
     def _refresh_due_cards(self):
         """Load due cards and display first one."""

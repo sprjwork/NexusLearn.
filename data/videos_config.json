@@ -5,9 +5,64 @@
       "name": "Physics I (Calc)",
       "videos": [
         {
-          "topic": "Vectors",
-          "video_id": "dBTkZfN_ZuE",
-          "title": "Intro to Vectors"
+          "topic": "Kinematics",
+          "video_id": "CPfhndPaLyk",
+          "title": "AP Physics C: Kinematics Review (Mechanics)"
+        },
+        {
+          "topic": "Dynamics",
+          "video_id": "7BtM7FOAuo4",
+          "title": "AP Physics C - Dynamics Review (Mechanics) - Newton's 3 Laws, Friction, etc."
+        },
+        {
+          "topic": "Work, Energy, and Power",
+          "video_id": "1i4VCWYGQZo",
+          "title": "AP Physics C: Work, Energy, and Power Review (Mechanics)"
+        },
+        {
+          "topic": "Integrals in Kinematics",
+          "video_id": "B6bi5H1pwmE",
+          "title": "AP Physics C: Integrals in Kinematics Review (Mechanics)"
+        },
+        {
+          "topic": "Momentum, Impulse, Collisions",
+          "video_id": "WtUbnIr7WbU",
+          "title": "AP Physics C: Momentum, Impulse, Collisions & Center of Mass Review (Mechanics)"
+        },
+        {
+          "topic": "Rotational Kinematics",
+          "video_id": "s9vjRFtZcTc",
+          "title": "AP Physics C: Rotational Kinematics Review (Mechanics)"
+        },
+        {
+          "topic": "Rotational Dynamics (1/2)",
+          "video_id": "cFeZt_0UzVg",
+          "title": "AP Physics C: Rotational Dynamics Review - 1 of 2 (Mechanics)"
+        },
+        {
+          "topic": "Rotational Dynamics (2/2)",
+          "video_id": "bB-7Rf0rzZ0",
+          "title": "AP Physics C: Rotational Dynamics Review - 2 of 2 (Mechanics)"
+        },
+        {
+          "topic": "Rotational vs. Linear",
+          "video_id": "OwhvpACzofY",
+          "title": "AP Physics C: Rotational vs. Linear Review (Mechanics)"
+        },
+        {
+          "topic": "Universal Gravitation",
+          "video_id": "Bqly7yhFLKE",
+          "title": "AP Physics C: Universal Gravitation Review (Mechanics)"
+        },
+        {
+          "topic": "Simple Harmonic Motion",
+          "video_id": "nEsqBVtXRsE",
+          "title": "AP Physics C: Simple Harmonic Motion Review (Mechanics)"
+        },
+        {
+          "topic": "Equations to Memorize",
+          "video_id": "sI8PoJgFHHU",
+          "title": "AP Physics C: Equations to Memorize (Mechanics)"
         }
       ]
     },
