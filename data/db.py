@@ -588,7 +588,8 @@ class ProgressDB:
             rows = conn.execute(
                 "SELECT subject, COUNT(*) AS answered, ROUND(100.0 * AVG(credit), 1) AS avg_pct, "
                 "COUNT(DISTINCT COALESCE(topic_id, topic)) AS topics, MAX(answered_at) AS last_activity "
-                "FROM question_results WHERE skipped = 0 GROUP BY subject ORDER BY subject"
+                "FROM question_results WHERE skipped = 0 AND session_type != 'lesson_predict' "
+                "GROUP BY subject ORDER BY subject"
             ).fetchall()
             return [dict(r) for r in rows]
 
@@ -598,7 +599,8 @@ class ProgressDB:
             sql = ("SELECT subject, MIN(topic) AS topic, MIN(topic_id) AS topic_id, "
                    "COUNT(*) AS answered, "
                    "ROUND(100.0 * AVG(credit), 1) AS avg_pct FROM question_results "
-                   "WHERE skipped = 0 ")
+                   # G6: pre-teaching predictions aren't accuracy evidence
+                   "WHERE skipped = 0 AND session_type != 'lesson_predict' ")
             args = ()
             if subject:
                 sql += "AND subject = ? "
@@ -780,3 +782,22 @@ class ProgressDB:
             self.log_session("exam", topic=topic, subject=subject, details=qtype)
             self.add_question_results("exam", exam_id, results, topic_id=topic_id)
         return exam_id
+
+    def save_lesson_session(self, subject, topic, rows, topic_id=None, details=None) -> int:
+        """G6: log a lesson (session_log type 'lesson') plus its per-step results.
+
+        Each row may carry its own ``session_type`` ('lesson' for checks,
+        'lesson_predict' for predictions); the default is 'lesson'. Returns the
+        session_log id, which is the ``session_id`` of every stored row.
+        """
+        topic_id = topic_id or topic_id_for(subject, topic)
+        with self.transaction() as conn:
+            sid = conn.execute(
+                'INSERT INTO session_log (type, topic, subject, details) VALUES (?, ?, ?, ?)',
+                ('lesson', topic, normalize_subject(subject), details)).lastrowid
+            by_type: dict = {}
+            for r in rows:
+                by_type.setdefault(r.get('session_type') or 'lesson', []).append(r)
+            for session_type, group in by_type.items():
+                self.add_question_results(session_type, sid, group, topic_id=topic_id)
+        return sid

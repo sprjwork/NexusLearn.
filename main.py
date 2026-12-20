@@ -20,6 +20,7 @@ from ui.quiz import QuizView
 from ui.exam import ExamView
 from ui.flashcards import FlashcardView
 from ui.progress import ProgressView
+from ui.lesson_view import LessonView
 
 
 class NexusLearn(ctk.CTk):
@@ -103,6 +104,7 @@ class NexusLearn(ctk.CTk):
         self._views["exam"] = ExamView(self.content_frame, self.db, self.vault_data)
         self._views["flashcards"] = FlashcardView(self.content_frame, self.db, self.vault_data)
         self._views["progress"] = ProgressView(self.content_frame, self.db, self.vault_data)
+        self._views["lessons"] = LessonView(self.content_frame, self.db, self.vault_data)
         self._views["_teach"] = self._make_teach_frame()
         self._views["videos"] = self._make_videos_frame()
 
@@ -131,6 +133,7 @@ class NexusLearn(ctk.CTk):
         nav_items = [
             ("Dashboard", "🏠", "dashboard"),
             ("Teach", "📖", "teach"),
+            ("Lessons", "🧩", "lessons"),
             ("Videos", "🎬", "videos"),
             ("Quiz", "📝", "quiz"),
             ("Exam", "📋", "exam"),
@@ -296,6 +299,8 @@ class NexusLearn(ctk.CTk):
             elif view_name == "exam" and topic and subject:
                 if hasattr(target, "load_exam_for"):
                     target.load_exam_for(topic, subject)
+            elif view_name == "lessons" and topic and subject:
+                target.load_lesson_for(topic, subject)
         elif view_name == "physics_weeks":
             from ui.physics_weeks import PhysicsWeeksView
             if "physics_weeks" not in self._views:

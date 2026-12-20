@@ -1,0 +1,237 @@
+{
+  "subject": "PHY",
+  "description": "Author-written proposition graph for PHY 2048. Newton's Laws is the worked example; the Vectors and Kinematics propositions are the cross-topic prerequisites it depends on. Static content only - nothing here is AI-generated at runtime.",
+  "topic_aliases": {
+    "Newton's Laws": ["Newton's Laws of Motion", "Laws of Motion", "Forces", "Dynamics"],
+    "Vectors": ["Vector Algebra", "Vectors and Scalars"],
+    "Kinematics": ["Motion in One Dimension", "1D Kinematics"]
+  },
+  "propositions": [
+    {
+      "id": "phy.vectors.vector-quantity",
+      "title": "Vectors vs. scalars",
+      "type": "definition",
+      "topic": "Vectors",
+      "prerequisites": [],
+      "text": "A vector quantity has both a magnitude and a direction; a scalar quantity has only a magnitude.",
+      "explanation": "Displacement, velocity, acceleration and force are vectors: '5 m/s' is incomplete until you say which way. Mass, time, temperature and energy are scalars: '3 kg' is complete on its own.",
+      "example": "A car moving 20 m/s north and a car moving 20 m/s south have the same speed (scalar) but opposite velocities (vector).",
+      "check": {
+        "kind": "mcq",
+        "question": "Which of these quantities is a vector?",
+        "options": ["Mass", "Temperature", "Displacement", "Time"],
+        "answer_index": 2,
+        "explanation": "Displacement says how far AND in which direction. The others have no direction."
+      }
+    },
+    {
+      "id": "phy.vectors.vector-addition",
+      "title": "Adding vectors by components",
+      "type": "procedure",
+      "topic": "Vectors",
+      "prerequisites": ["phy.vectors.vector-quantity"],
+      "text": "Vectors add component by component: if C = A + B, then Cx = Ax + Bx and Cy = Ay + By.",
+      "explanation": "Magnitudes only add directly when the vectors point the same way. In general, break each vector into x and y components, add each axis separately, then rebuild the magnitude with the Pythagorean theorem.",
+      "example": "A = (3, 0) and B = (0, 4). C = (3, 4), so |C| = sqrt(3^2 + 4^2) = 5, not 3 + 4 = 7.",
+      "check": {
+        "kind": "mcq",
+        "question": "A 3 N force points east and a 4 N force points north on the same object. What is the magnitude of their sum?",
+        "options": ["7 N", "5 N", "1 N", "12 N"],
+        "answer_index": 1,
+        "explanation": "Perpendicular components: sqrt(3^2 + 4^2) = 5 N. Adding magnitudes (7 N) only works for vectors in the same direction."
+      }
+    },
+    {
+      "id": "phy.kinematics.acceleration",
+      "title": "Acceleration",
+      "type": "definition",
+      "topic": "Kinematics",
+      "prerequisites": ["phy.vectors.vector-quantity"],
+      "text": "Acceleration is the rate of change of velocity: a = (change in v) / (change in t). It is a vector, measured in m/s^2.",
+      "explanation": "Acceleration describes how velocity is changing, not how big it is. An object can have zero velocity and non-zero acceleration (a ball at the top of its flight), or a large velocity and zero acceleration (a car cruising at constant speed in a straight line).",
+      "example": "A car goes from 0 to 20 m/s in 4 s: a = 20 / 4 = 5 m/s^2 in the direction of motion.",
+      "check": {
+        "kind": "mcq",
+        "question": "A ball thrown straight up is momentarily at rest at the top of its path. What is its acceleration at that instant?",
+        "options": ["Zero", "9.8 m/s^2 downward", "9.8 m/s^2 upward", "It depends on the mass of the ball"],
+        "answer_index": 1,
+        "option_misconceptions": {"0": "confuses-velocity-and-acceleration", "3": "heavier-objects-fall-faster"},
+        "explanation": "Velocity is zero for an instant, but it is still changing (from up to down), so gravity's acceleration is unchanged."
+      }
+    },
+    {
+      "id": "phy.newton.force",
+      "title": "Force",
+      "type": "definition",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.vectors.vector-quantity"],
+      "text": "A force is a push or pull on an object caused by an interaction with another object. Force is a vector, measured in newtons: 1 N = 1 kg*m/s^2.",
+      "explanation": "Every force has a source: something else is doing the pushing or pulling (a hand, the Earth's gravity, a table surface, a rope). If you cannot name the other object, it is not a force. 'Motion' and 'momentum' are not forces.",
+      "example": "A book resting on a table feels two forces: gravity from the Earth (down) and the normal force from the table (up).",
+      "predict": {
+        "kind": "mcq",
+        "question": "A hockey puck slides across frictionless ice after leaving the stick. Which forces act on it while it slides?",
+        "options": ["Gravity and the normal force from the ice", "Gravity, the normal force, and a forward 'force of motion'", "Only the forward force from the stick", "No forces at all"],
+        "answer_index": 0,
+        "explanation": "Once the puck leaves the stick, nothing is pushing it forward. It keeps sliding because nothing is stopping it - which is the next idea in this lesson."
+      },
+      "check": {
+        "kind": "frq",
+        "question": "In your own words, what is a force, and what unit is it measured in?",
+        "answer": "A force is a push or pull from an interaction with another object. It is a vector measured in newtons.",
+        "rubric": ["push or pull", "interaction with another object", "vector with direction", "measured in newtons"],
+        "explanation": "Key ideas: push/pull, caused by another object, has direction, unit is the newton (N)."
+      }
+    },
+    {
+      "id": "phy.newton.net-force",
+      "title": "Net force",
+      "type": "definition",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.force", "phy.vectors.vector-addition"],
+      "text": "The net force on an object is the vector sum of all the individual forces acting on it.",
+      "explanation": "Newton's laws care about the net force, not any single force. Forces in opposite directions partly or fully cancel; perpendicular forces combine by components.",
+      "example": "You push a crate east with 50 N and friction pushes west with 30 N. The net force is 20 N east.",
+      "check": {
+        "kind": "mcq",
+        "question": "Two people pull a rope in opposite directions, one with 120 N and one with 80 N. What is the net force on the rope?",
+        "options": ["200 N toward the stronger puller", "40 N toward the stronger puller", "0 N", "100 N toward the stronger puller"],
+        "answer_index": 1,
+        "explanation": "Opposite forces subtract: 120 - 80 = 40 N, pointing toward the 120 N pull."
+      }
+    },
+    {
+      "id": "phy.newton.first-law",
+      "title": "Newton's first law (inertia)",
+      "type": "theorem",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.net-force"],
+      "text": "If the net force on an object is zero, its velocity does not change: an object at rest stays at rest, and a moving object keeps moving in a straight line at constant speed.",
+      "explanation": "Motion does not need a force to keep going - only changes in motion need a net force. Everyday objects slow down because friction and air resistance are real forces acting on them, not because motion 'runs out'.",
+      "example": "A spacecraft coasting between planets with its engines off keeps moving at constant velocity for years.",
+      "predict": {
+        "kind": "mcq",
+        "question": "A cart rolls along a perfectly frictionless, level track after a single push. What happens to its speed?",
+        "options": ["It slowly decreases until the cart stops", "It stays the same forever", "It increases", "It drops to zero as soon as the push ends"],
+        "answer_index": 1,
+        "option_misconceptions": {"0": "force-needed-for-motion", "3": "force-needed-for-motion"},
+        "explanation": "With no friction there is no net force, so nothing changes the cart's velocity."
+      },
+      "check": {
+        "kind": "mcq",
+        "question": "A car drives at a constant 25 m/s on a straight, level highway. What is the net force on the car?",
+        "options": ["Forward, equal to the engine force", "Zero", "Backward, because of air resistance", "It cannot be determined without the mass"],
+        "answer_index": 1,
+        "option_misconceptions": {"0": "force-needed-for-motion"},
+        "explanation": "Constant velocity means zero acceleration, so the forces balance: the engine's forward push exactly cancels friction and drag."
+      }
+    },
+    {
+      "id": "phy.newton.second-law",
+      "title": "Newton's second law",
+      "type": "theorem",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.net-force", "phy.kinematics.acceleration", "phy.newton.first-law"],
+      "text": "The net force on an object equals its mass times its acceleration: F_net = m*a. The acceleration points in the same direction as the net force.",
+      "explanation": "For the same net force, a larger mass accelerates less. The first law is the special case F_net = 0, which gives a = 0. Always use the NET force, never a single force, on the left side.",
+      "example": "A 1200 kg car with a 3600 N net forward force accelerates at a = 3600 / 1200 = 3 m/s^2.",
+      "predict": {
+        "kind": "mcq",
+        "question": "The same push is applied to an empty shopping cart and to a full one. Which accelerates more?",
+        "options": ["The empty cart", "The full cart", "Both accelerate equally", "Neither accelerates"],
+        "answer_index": 0,
+        "explanation": "Same force, less mass, more acceleration: a = F/m."
+      },
+      "check": {
+        "kind": "mcq",
+        "question": "A net force of 12 N acts on a 4 kg box. What is the acceleration of the box?",
+        "options": ["48 m/s^2", "3 m/s^2", "0.33 m/s^2", "16 m/s^2"],
+        "answer_index": 1,
+        "explanation": "a = F_net / m = 12 / 4 = 3 m/s^2."
+      }
+    },
+    {
+      "id": "phy.newton.third-law",
+      "title": "Newton's third law",
+      "type": "theorem",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.force"],
+      "text": "When object A exerts a force on object B, object B exerts a force on A that is equal in magnitude and opposite in direction. The two forces act on different objects, so they never cancel each other.",
+      "explanation": "Third-law pairs are always the same type of force (contact with contact, gravity with gravity) and always act on two different objects. Equal forces can still produce different accelerations because the objects have different masses.",
+      "example": "When a truck hits a mosquito, the force on the mosquito and the force on the truck are equal in size. The mosquito accelerates enormously because its mass is tiny.",
+      "predict": {
+        "kind": "mcq",
+        "question": "A heavy truck collides head-on with a small car. Which vehicle experiences the larger force during the collision?",
+        "options": ["The truck", "The car", "Both experience forces of the same size", "Only the car experiences a force"],
+        "answer_index": 2,
+        "explanation": "The forces are a third-law pair, so they are equal in size. The car suffers more because its smaller mass gives it a larger acceleration."
+      },
+      "check": {
+        "kind": "frq",
+        "question": "A book rests on a table. Gravity pulls the book down. What force is the Newton's third law partner of that gravitational pull, and which object does it act on?",
+        "answer": "The book pulls the Earth upward with an equal gravitational force. That partner force acts on the Earth, not on the book.",
+        "rubric": ["book pulls the Earth upward", "equal gravitational force", "acts on the Earth"],
+        "explanation": "The normal force from the table is NOT the partner: it is a different type of force and it acts on the same object (the book)."
+      }
+    },
+    {
+      "id": "phy.newton.weight",
+      "title": "Weight",
+      "type": "definition",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.second-law"],
+      "text": "Weight is the gravitational force on an object: W = m*g, where g is about 9.8 m/s^2 near Earth's surface. Weight is a force measured in newtons; mass is measured in kilograms.",
+      "explanation": "Mass measures how much matter (and inertia) an object has and is the same everywhere. Weight depends on the local gravity: an astronaut's mass is the same on the Moon, but their weight is about one sixth as large.",
+      "example": "A 70 kg student weighs W = 70 * 9.8 = 686 N on Earth, and about 113 N on the Moon (g = 1.62 m/s^2).",
+      "check": {
+        "kind": "mcq",
+        "question": "An astronaut with a mass of 80 kg travels from Earth to the Moon. Which statement is true on the Moon?",
+        "options": ["Her mass and weight are both smaller", "Her mass is the same but her weight is smaller", "Her weight is the same but her mass is smaller", "Her mass and weight are both unchanged"],
+        "answer_index": 1,
+        "option_misconceptions": {"0": "confuses-force-and-mass", "2": "confuses-force-and-mass", "3": "confuses-force-and-mass"},
+        "explanation": "Mass is a property of the object; weight W = m*g depends on the local g, which is smaller on the Moon."
+      }
+    },
+    {
+      "id": "phy.newton.free-body-procedure",
+      "title": "Solving with free-body diagrams",
+      "type": "procedure",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.second-law", "phy.newton.weight"],
+      "text": "To solve a dynamics problem: (1) isolate one object, (2) draw every force acting ON it, (3) choose axes, preferably along the acceleration, (4) write F_net = m*a separately for each axis, (5) solve for the unknown.",
+      "explanation": "Only forces acting ON the chosen object go in its diagram - never forces it exerts on other things. Writing one equation per axis turns a vector problem into ordinary algebra.",
+      "example": "A 10 kg box is pulled across a frictionless floor by a horizontal 30 N rope. Forces: weight 98 N down, normal 98 N up, tension 30 N right. Vertical: N - W = 0. Horizontal: 30 = 10*a, so a = 3 m/s^2.",
+      "check": {
+        "kind": "frq",
+        "question": "List the steps you would follow to find the acceleration of a box being pulled across a floor.",
+        "answer": "Isolate the box, draw a free-body diagram with every force acting on it, choose axes, write net force equals mass times acceleration for each axis, then solve for the acceleration.",
+        "rubric": ["isolate the object", "free-body diagram of every force", "choose axes", "net force equals mass times acceleration for each axis", "solve for acceleration"],
+        "explanation": "Isolate - diagram - axes - F_net = m*a per axis - solve."
+      }
+    },
+    {
+      "id": "phy.newton.elevator-example",
+      "title": "Worked example: the accelerating elevator",
+      "type": "example",
+      "topic": "Newton's Laws",
+      "prerequisites": ["phy.newton.free-body-procedure"],
+      "text": "A 70 kg person stands on a scale in an elevator accelerating upward at 2.0 m/s^2. Taking up as positive: N - m*g = m*a, so N = m*(g + a) = 70 * (9.8 + 2.0) = 826 N. The scale reads the normal force, so it shows 826 N - more than the person's 686 N weight.",
+      "explanation": "The scale does not measure weight directly; it measures the normal force it pushes with. Accelerating upward requires a net upward force, so the normal force must exceed the weight. Accelerating downward makes the scale read less.",
+      "example": "If the elevator instead accelerated DOWNWARD at 2.0 m/s^2, N = 70 * (9.8 - 2.0) = 546 N.",
+      "predict": {
+        "kind": "mcq",
+        "question": "You stand on a bathroom scale in an elevator that starts moving upward. Compared to when the elevator is at rest, what does the scale read?",
+        "options": ["More than usual", "Less than usual", "The same as usual", "Zero"],
+        "answer_index": 0,
+        "explanation": "An upward acceleration needs a net upward force, so the floor (and scale) must push harder than gravity pulls."
+      },
+      "check": {
+        "kind": "mcq",
+        "question": "A 50 kg person stands on a scale in an elevator accelerating upward at 2.0 m/s^2. Using g = 9.8 m/s^2, what does the scale read?",
+        "options": ["490 N", "100 N", "590 N", "390 N"],
+        "answer_index": 2,
+        "explanation": "N = m*(g + a) = 50 * 11.8 = 590 N. 490 N is the weight (no acceleration); 390 N would be a downward acceleration."
+      }
+    }
+  ]
+}
