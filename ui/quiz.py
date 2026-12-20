@@ -19,7 +19,7 @@ from data.physics_content import PhysicsContentGenerator
 from data.grading import grade_answer
 from data.srs import quality_from_credit
 from data.mastery import refresh_all_mastery
-from data.keys import normalize_subject, MIXED_TOPIC
+from data.keys import normalize_subject, MIXED_TOPIC, ALL_SUBJECTS
 
 
 class QuizView(ctk.CTkFrame):
@@ -160,52 +160,64 @@ class QuizView(ctk.CTkFrame):
 
     def _generate_questions(self, subject_filter, difficulty):
         """Generate real MCQ and FRQ questions from flashcards + generators."""
-        # --- Gather topics from selected subject(s) ---
-        all_topics = []
-        all_subject_name = ""
-
+        # --- Gather (subject_name, topics) groups from the selected subject(s) ---
+        # Each subject gets its own generator so every question carries the
+        # subject it actually came from (not whichever subject was iterated last).
+        groups = []
         for name, subj in self.vault_data.subjects.items():
             if subject_filter != "All Topics" and name != subject_filter:
                 continue
-            if not subj.topics:
-                continue
-            all_subject_name = name
-            all_topics.extend(subj.topics)
+            if subj.topics:
+                groups.append((name, list(subj.topics)))
 
-        if not all_topics:
-            for subj in self.vault_data.subjects.values():
+        if not groups:
+            for name, subj in self.vault_data.subjects.items():
                 if subj.topics:
-                    all_subject_name = subj.name
-                    all_topics = list(subj.topics[:15])
+                    groups = [(name, list(subj.topics[:15]))]
                     break
 
-        if not all_topics:
+        if not groups:
             return []
 
         questions = []
-        generator = SubjectContentGenerator(all_topics, all_subject_name)
+        for subject_name, topics in groups:
+            questions.extend(self._questions_for_subject(subject_name, topics))
 
+        random.shuffle(questions)
+        return questions[:min(10, len(questions))]
+
+    @staticmethod
+    def _questions_for_subject(subject_name, topics):
+        """Build the FRQ + MCQ pool for one subject, tagged with that subject."""
+        generator = SubjectContentGenerator(topics, subject_name)
+        # vault topic name -> stable topic_id (generator may prefix names, e.g. "Formula: X")
+        ids = {t.name: getattr(t, 'topic_id', '') for t in topics}
+
+        def tid(topic):
+            return ids.get(topic) or ids.get(topic.removeprefix("Formula: ")) or None
+
+        questions = []
         # --- FRQ pool: from flashcards (real reference answers) ---
-        cards = generator.generate_flashcards(50)
-        for card in cards:
+        for card in generator.generate_flashcards(50):
             if not card.answer.strip():
                 continue
             questions.append({
                 'type': 'frq',
-                'subject': all_subject_name,
+                'subject': subject_name,
                 'topic': card.topic,
+                'topic_id': tid(card.topic),
                 'question': card.question,
                 'answer': card.answer,   # reference answer to grade against
                 'hints': 0,
             })
 
         # --- MCQ pool: from generator ---
-        mcqs = generator.generate_mcqs(n=8)
-        for mcq in mcqs:
+        for mcq in generator.generate_mcqs(n=8):
             questions.append({
                 'type': 'mcq',
-                'subject': all_subject_name,
+                'subject': subject_name,
                 'topic': mcq.topic,
+                'topic_id': tid(mcq.topic),
                 'question': mcq.question,
                 'options': list(mcq.options),
                 'correct_letter': mcq.correct,
@@ -213,10 +225,9 @@ class QuizView(ctk.CTkFrame):
                 'explanation': mcq.explanation,
                 'chapter': mcq.chapter,
                 'answer': mcq.explanation or mcq.correct,
+                'hints': 0,
             })
-
-        random.shuffle(questions)
-        return questions[:min(10, len(questions))]
+        return questions
 
     def _show_question(self):
         for w in self.quiz_scroll.winfo_children():
@@ -475,7 +486,7 @@ class QuizView(ctk.CTkFrame):
             credit = min(credit, 0.5)
         self.score += credit
         self.results.append({
-            'subject': q['subject'], 'topic': q['topic'],
+            'subject': q['subject'], 'topic': q['topic'], 'topic_id': q.get('topic_id'),
             'question': q['question'], 'credit': credit,
             'hints': q['hints'], 'skipped': skipped,
         })
@@ -483,7 +494,8 @@ class QuizView(ctk.CTkFrame):
         if not skipped:
             self.db.record_review(
                 q['subject'], q['topic'], q['question'], q['answer'],
-                quality_from_credit(credit, q['hints']), source="quiz")
+                quality_from_credit(credit, q['hints']), source="quiz",
+                topic_id=q.get('topic_id'))
         self.current_question += 1
         self._show_question()
 
@@ -527,12 +539,17 @@ class QuizView(ctk.CTkFrame):
         # Save once (this function re-renders, so guard it)
         if not self._saved and self.questions:
             self._saved = True
-            subject = normalize_subject(self.subject_var.get())
-            topics = {r['topic'] for r in self.results}
-            topic = topics.pop() if len(topics) == 1 else MIXED_TOPIC
+            # Label the session from the questions actually asked, not the dropdown text
+            subjects = {r['subject'] for r in self.results}
+            subject = (normalize_subject(subjects.pop()) if len(subjects) == 1
+                       else ALL_SUBJECTS)
+            topic_keys = {(r['topic'], r.get('topic_id')) for r in self.results}
+            topic, topic_id = (topic_keys.pop() if len(topic_keys) == 1
+                               else (MIXED_TOPIC, None))
 
             self.db.save_quiz_session(topic, subject, pct, len(self.questions),
-                                      round(self.score), self.hints_used, self.results)
+                                      round(self.score), self.hints_used, self.results,
+                                      topic_id=topic_id)
             # Refresh mastery scores (in-place on TopicMastery objects)
             try:
                 refresh_all_mastery(

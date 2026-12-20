@@ -16,7 +16,8 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, date
 from typing import Optional, Any, Set
 from dataclasses import dataclass, asdict
-from data.keys import normalize_subject, ALL_SUBJECTS, MIXED_TOPIC, UNKNOWN_SUBJECT
+from data.keys import (normalize_subject, ALL_SUBJECTS, MIXED_TOPIC, UNKNOWN_SUBJECT,
+                       make_topic_id, topic_id_for)
 from data.activity import build_series, current_streak
 
 
@@ -120,6 +121,7 @@ class ProgressDB:
                 CREATE TABLE IF NOT EXISTS quiz_attempts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     topic TEXT NOT NULL,
+                    topic_id TEXT,
                     subject TEXT NOT NULL,
                     score REAL NOT NULL,
                     total INTEGER NOT NULL,
@@ -132,6 +134,7 @@ class ProgressDB:
                 CREATE TABLE IF NOT EXISTS exam_results (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     topic TEXT NOT NULL,
+                    topic_id TEXT,
                     subject TEXT NOT NULL,
                     score REAL NOT NULL,
                     total INTEGER NOT NULL,
@@ -157,6 +160,7 @@ class ProgressDB:
                     card_key TEXT,
                     question TEXT,
                     answer TEXT,
+                    topic_id TEXT,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
                 );
 
@@ -182,6 +186,7 @@ class ProgressDB:
                 CREATE TABLE IF NOT EXISTS reviews (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     card_key TEXT NOT NULL,
+                    topic_id TEXT,
                     source TEXT NOT NULL,
                     quality INTEGER NOT NULL,
                     prev_interval REAL, prev_ease REAL,
@@ -196,6 +201,7 @@ class ProgressDB:
                     session_id INTEGER NOT NULL,
                     subject TEXT NOT NULL,
                     topic TEXT NOT NULL,
+                    topic_id TEXT,
                     question TEXT,
                     credit REAL NOT NULL,
                     hints INTEGER DEFAULT 0,
@@ -207,7 +213,7 @@ class ProgressDB:
             self._migrate(conn)
 
     def _migrate(self, conn):
-        """Add card_key, question, answer columns and reviews table."""
+        """Add card_key, question, answer, topic_id columns and reviews table."""
         qtypes = ('MCQ Only', 'FRQ Only', 'Both (MCQ + FRQ)')
         marks = ','.join('?' * len(qtypes))
 
@@ -236,6 +242,16 @@ class ProgressDB:
         if 'qtype' not in ecols:
             conn.execute("ALTER TABLE exam_results ADD COLUMN qtype TEXT")
 
+        # --- G2: Add topic_id columns to every table that records topic activity ---
+        for tbl in ('quiz_attempts', 'exam_results', 'question_results', 'flashcards', 'reviews'):
+            tc = {r['name'] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            if 'topic_id' not in tc:
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN topic_id TEXT")
+        # indexes must come after the ALTERs (older DBs don't have the column yet)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_qr_topic_id ON question_results(topic_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_topic_id ON reviews(topic_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_flashcard_topic_id ON flashcards(topic_id)")
+
         # Migrate old labels
         conn.execute(f"UPDATE exam_results SET qtype = subject, subject = ? "
                      f"WHERE subject IN ({marks})", (UNKNOWN_SUBJECT, *qtypes))
@@ -258,6 +274,29 @@ class ProgressDB:
                      "WHERE type = 'quiz' AND subject IS NULL AND topic IS NOT NULL")
         conn.execute(f"UPDATE session_log SET details = topic, topic = NULL "
                      f"WHERE type = 'exam' AND topic IN ({marks})", qtypes)
+
+        self._migrate_topic_ids(conn)
+
+    def _migrate_topic_ids(self, conn):
+        """Backfill topic_id on legacy rows (idempotent: only touches NULLs).
+
+        Runs after the label repairs above so 'all'/'Mixed' rows stay NULL.
+        """
+        for tbl in ('quiz_attempts', 'exam_results', 'question_results', 'flashcards'):
+            rows = conn.execute(
+                f"SELECT DISTINCT subject, topic FROM {tbl} WHERE topic_id IS NULL").fetchall()
+            for r in rows:
+                tid = topic_id_for(r['subject'], r['topic'])
+                if tid:
+                    conn.execute(
+                        f"UPDATE {tbl} SET topic_id = ? "
+                        f"WHERE topic_id IS NULL AND subject = ? AND topic = ?",
+                        (tid, r['subject'], r['topic']))
+        # reviews have no subject/topic of their own: inherit from their card
+        conn.execute(
+            "UPDATE reviews SET topic_id = (SELECT f.topic_id FROM flashcards f "
+            "WHERE f.card_key = reviews.card_key AND f.topic_id IS NOT NULL LIMIT 1) "
+            "WHERE topic_id IS NULL")
 
     # --- Flashcards ---
     def get_due_cards(self) -> list[dict]:
@@ -286,10 +325,12 @@ class ProgressDB:
             rows = conn.execute("SELECT card_key FROM flashcards WHERE card_key IS NOT NULL").fetchall()
             return {r['card_key'] for r in rows}
 
-    def record_review(self, subject, topic, question, answer, quality, source="flashcard"):
+    def record_review(self, subject, topic, question, answer, quality, source="flashcard",
+                      topic_id=None):
         """Create the card on first sight, then schedule it. Returns (state, next_date).
 
         quality is AGAIN/HARD/GOOD/EASY (2/3/4/5).
+        topic_id defaults to topic_id_for(subject, topic).
 
         The log insert and card update commit together or not at all.
         """
@@ -297,6 +338,7 @@ class ProgressDB:
             raise ValueError("record_review needs a real subject, not an 'all' filter label")
         from data.srs import CardState, schedule, make_card_key
 
+        topic_id = topic_id or topic_id_for(subject, topic)
         key = make_card_key(subject, question)
         now = datetime.now().strftime('%Y-%m-%d %H:%M')
 
@@ -304,25 +346,25 @@ class ProgressDB:
             row = conn.execute("SELECT * FROM flashcards WHERE card_key=?", (key,)).fetchone()
             if row is None:
                 conn.execute(
-                    "INSERT INTO flashcards (topic, subject, question, answer, card_key, "
+                    "INSERT INTO flashcards (topic, topic_id, subject, question, answer, card_key, "
                     "interval, ease_factor, repetitions, lapses, next_review) "
-                    "VALUES (?, ?, ?, ?, ?, 0, 2.5, 0, 0, ?)",
-                    (topic, subject, question, answer, key, now))
+                    "VALUES (?, ?, ?, ?, ?, ?, 0, 2.5, 0, 0, ?)",
+                    (topic, topic_id, subject, question, answer, key, now))
                 row = conn.execute("SELECT * FROM flashcards WHERE card_key=?", (key,)).fetchone()
 
             old = CardState(row['interval'], row['ease_factor'], row['repetitions'], row['lapses'])
             new, next_date = schedule(old, quality)
 
             conn.execute(
-                "INSERT INTO reviews (card_key, source, quality, prev_interval, prev_ease, "
-                "prev_reps, prev_lapses, prev_next_review) VALUES (?,?,?,?,?,?,?,?)",
-                (key, source, quality, old.interval, old.ease, old.reps, old.lapses,
+                "INSERT INTO reviews (card_key, topic_id, source, quality, prev_interval, prev_ease, "
+                "prev_reps, prev_lapses, prev_next_review) VALUES (?,?,?,?,?,?,?,?,?)",
+                (key, topic_id, source, quality, old.interval, old.ease, old.reps, old.lapses,
                  row['next_review']))
             conn.execute(
                 "UPDATE flashcards SET interval=?, ease_factor=?, repetitions=?, lapses=?, "
-                "last_review=?, next_review=? WHERE card_key=?",
+                "last_review=?, next_review=?, topic_id=COALESCE(topic_id, ?) WHERE card_key=?",
                 (new.interval, new.ease, new.reps, new.lapses, now,
-                 next_date.strftime('%Y-%m-%d 00:00'), key))
+                 next_date.strftime('%Y-%m-%d 00:00'), topic_id, key))
             return new, next_date
 
     def review_card(self, card_id: int, quality: int):
@@ -331,42 +373,50 @@ class ProgressDB:
             row = conn.execute('SELECT * FROM flashcards WHERE id = ?', (card_id,)).fetchone()
             if not row:
                 return
-            self.record_review(row['subject'], row['topic'],
-                               row['question'] or row.get('card_text', ''),
-                               row.get('answer', ''), quality, source="flashcard")
+            row = dict(row)   # sqlite3.Row has no .get()
+            q_text = row.get('question') or row.get('card_text') or ''
+            if q_text:
+                self.record_review(row['subject'], row['topic'], q_text,
+                                   row.get('answer') or '', quality, source="flashcard",
+                                   topic_id=row.get('topic_id'))
 
     def review_flashcard_by_topic(self, topic: str, subject: str, quality: int):
         """DEPRECATED — kept for backward compatibility. Uses topic/subject to find card."""
         with self._db() as conn:
             row = conn.execute(
-                'SELECT id, interval, ease_factor, repetitions, question, answer, card_text FROM flashcards WHERE topic=? AND subject=?',
+                'SELECT id, interval, ease_factor, repetitions, question, answer, card_text, '
+                'topic_id FROM flashcards WHERE topic=? AND subject=?',
                 (topic, subject)
             ).fetchone()
             if not row:
                 return
-            q_text = row.get('question') or row.get('card_text', '')
-            a_text = row.get('answer', '')
+            row = dict(row)   # sqlite3.Row has no .get()
+            q_text = row.get('question') or row.get('card_text') or ''
+            a_text = row.get('answer') or ''
             if q_text:
-                self.record_review(subject, topic, q_text, a_text, quality, source="flashcard")
+                self.record_review(subject, topic, q_text, a_text, quality, source="flashcard",
+                                   topic_id=row.get('topic_id'))
 
     def add_flashcard(self, topic: str, subject: str, card_text: str = "",
                       question: str = "", answer: str = "") -> int:
         with self._db() as conn:
             cur = conn.execute(
-                'INSERT INTO flashcards (topic, subject, card_text, question, answer, interval, ease_factor, '
-                'repetitions, next_review) VALUES (?, ?, ?, ?, ?, 0, 2.5, 0, ?)',
-                (topic, subject, card_text, question, answer, datetime.now().strftime('%Y-%m-%d %H:%M'))
+                'INSERT INTO flashcards (topic, topic_id, subject, card_text, question, answer, interval, '
+                'ease_factor, repetitions, next_review) VALUES (?, ?, ?, ?, ?, ?, 0, 2.5, 0, ?)',
+                (topic, topic_id_for(subject, topic), subject, card_text, question, answer,
+                 datetime.now().strftime('%Y-%m-%d %H:%M'))
             )
             return cur.lastrowid
 
     # --- Quiz ---
-    def add_quiz(self, topic, subject, score, total, correct, hints=0) -> int:
+    def add_quiz(self, topic, subject, score, total, correct, hints=0, topic_id=None) -> int:
         topic = (topic or "").strip() or MIXED_TOPIC
+        topic_id = topic_id or topic_id_for(subject, topic)
         with self._db() as conn:
             cur = conn.execute(
-                'INSERT INTO quiz_attempts (topic, subject, score, total, correct, date, hints_used) '
-                'VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (topic, normalize_subject(subject), score, total, correct,
+                'INSERT INTO quiz_attempts (topic, topic_id, subject, score, total, correct, date, hints_used) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (topic, topic_id, normalize_subject(subject), score, total, correct,
                  datetime.now().strftime('%Y-%m-%d %H:%M'), hints))
             return cur.lastrowid
 
@@ -386,13 +436,14 @@ class ProgressDB:
 
     # --- Exams ---
     def add_exam(self, topic, subject, score, total, correct, time_taken,
-                 answers=None, qtype=None) -> int:
+                 answers=None, qtype=None, topic_id=None) -> int:
         topic = (topic or "").strip() or MIXED_TOPIC
+        topic_id = topic_id or topic_id_for(subject, topic)
         with self._db() as conn:
             cur = conn.execute(
-                'INSERT INTO exam_results (topic, subject, score, total, correct, time_taken, '
-                'date, answers, qtype) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (topic, normalize_subject(subject), score, total, correct, time_taken,
+                'INSERT INTO exam_results (topic, topic_id, subject, score, total, correct, time_taken, '
+                'date, answers, qtype) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (topic, topic_id, normalize_subject(subject), score, total, correct, time_taken,
                  datetime.now().strftime('%Y-%m-%d %H:%M'),
                  json.dumps(answers) if answers else None, qtype))
             return cur.lastrowid
@@ -480,14 +531,19 @@ class ProgressDB:
                 (type, topic, normalize_subject(subject) if subject else None, details))
 
     # --- Question-level results ---
-    def add_question_results(self, session_type, session_id, rows):
-        """Store per-question results for stats."""
+    def add_question_results(self, session_type, session_id, rows, topic_id=None):
+        """Store per-question results for stats.
+
+        Each row's topic_id is, in order: the row's own 'topic_id', one derived
+        from the row's subject/topic, or the session-level ``topic_id`` fallback.
+        """
         now = datetime.now().strftime('%Y-%m-%d %H:%M')
         with self._db() as conn:
             conn.executemany(
-                "INSERT INTO question_results (session_type, session_id, subject, topic, "
-                "question, credit, hints, skipped, answered_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO question_results (session_type, session_id, subject, topic, topic_id, "
+                "question, credit, hints, skipped, answered_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [(session_type, session_id, normalize_subject(r['subject']), r['topic'],
+                  r.get('topic_id') or topic_id_for(r['subject'], r['topic']) or topic_id,
                   r.get('question', ''), float(r['credit']), int(r.get('hints', 0)),
                   int(bool(r.get('skipped'))), now) for r in rows])
 
@@ -496,7 +552,7 @@ class ProgressDB:
         with self._db() as conn:
             rows = conn.execute(
                 "SELECT subject, COUNT(*) AS answered, ROUND(100.0 * AVG(credit), 1) AS avg_pct, "
-                "COUNT(DISTINCT topic) AS topics, MAX(answered_at) AS last_activity "
+                "COUNT(DISTINCT COALESCE(topic_id, topic)) AS topics, MAX(answered_at) AS last_activity "
                 "FROM question_results WHERE skipped = 0 GROUP BY subject ORDER BY subject"
             ).fetchall()
             return [dict(r) for r in rows]
@@ -504,98 +560,66 @@ class ProgressDB:
     def get_topic_stats(self, subject=None):
         """Per-topic accuracy, weakest first."""
         with self._db() as conn:
-            sql = ("SELECT subject, topic, COUNT(*) AS answered, "
+            sql = ("SELECT subject, MIN(topic) AS topic, MIN(topic_id) AS topic_id, "
+                   "COUNT(*) AS answered, "
                    "ROUND(100.0 * AVG(credit), 1) AS avg_pct FROM question_results "
                    "WHERE skipped = 0 ")
             args = ()
             if subject:
                 sql += "AND subject = ? "
                 args = (normalize_subject(subject),)
-            rows = conn.execute(sql + "GROUP BY subject, topic ORDER BY avg_pct ASC", args).fetchall()
+            rows = conn.execute(sql + "GROUP BY subject, COALESCE(topic_id, topic) "
+                                      "ORDER BY avg_pct ASC", args).fetchall()
             return [dict(r) for r in rows]
 
     # ── Mastery helpers ──────────────────────────────────────────────
 
-    def get_review_events(self, subject_name: str, topic_name: str):
-        """Return review events for one topic (reviews + exam + quiz).
+    def get_review_events(self, subject_name: str, topic_name: str, topic_id: str = None):
+        """Return review events for one topic (flashcard, quiz and exam reviews).
+
+        Matches on topic_id (derived from subject_name/topic_name if not given).
+        Legacy reviews without their own topic_id fall back to their card's topic_id.
+        Quiz and exam answers are already logged via record_review(source=...),
+        so the reviews table alone is the complete, non-duplicated event stream.
 
         Returns list of dicts: {quality, source, when}
         """
+        tid = topic_id or make_topic_id(subject_name, topic_name)
         with self._db() as conn:
-            try:
-                rows = conn.execute(
-                    "SELECT quality, source, reviewed_at FROM reviews "
-                    "WHERE subject=? AND topic=? ORDER BY reviewed_at",
-                    (subject_name, topic_name),
-                ).fetchall()
-            except Exception:
-                rows = []
+            rows = conn.execute(
+                "SELECT r.quality, r.source, r.reviewed_at FROM reviews r "
+                "LEFT JOIN flashcards f ON f.card_key = r.card_key "
+                "WHERE COALESCE(r.topic_id, f.topic_id) = ? ORDER BY r.reviewed_at",
+                (tid,),
+            ).fetchall()
 
         events = []
-        for row in rows:
-            ts = row[2]
-            if isinstance(ts, str):
-                try:
-                    ts = datetime.fromisoformat(ts)
-                except Exception:
-                    ts = datetime.now()
-            elif isinstance(ts, (int, float)):
-                ts = datetime.fromtimestamp(ts)
-            events.append({
-                "quality": row[0],
-                "source": row[1] or "flashcard",
-                "when": ts,
-            })
-
-        # Also pull from exam_results questions (JSON)
-        with self._db() as conn:
+        for quality, source, ts in rows:
             try:
-                exam_rows = conn.execute(
-                    "SELECT answers FROM exam_results "
-                    "WHERE subject=? ORDER BY date DESC",
-                    (subject_name,),
-                ).fetchall()
-            except Exception:
-                exam_rows = []
-
-        for erow in exam_rows:
-            try:
-                data = json.loads(erow[0]) if isinstance(erow[0], str) else erow[0]
-            except (json.JSONDecodeError, TypeError):
-                continue
-            for q in data.get("questions", []):
-                if q.get("topic") != topic_name:
-                    continue
-                is_correct = q.get("is_correct", False)
-                quality = 4 if is_correct else 2
-                try:
-                    when = datetime.fromisoformat(data.get("date", datetime.now().isoformat()))
-                except Exception:
-                    when = datetime.now()
-                events.append({
-                    "quality": quality,
-                    "source": "exam",
-                    "when": when,
-                })
-
+                when = datetime.fromisoformat(ts) if ts else datetime.now()
+            except ValueError:
+                when = datetime.now()
+            events.append({"quality": quality, "source": source or "flashcard", "when": when})
         return events
 
     # ── Atomic save helpers ──────────────────────────────────────────
 
-    def save_quiz_session(self, topic, subject, pct, total, correct, hints, results) -> int:
+    def save_quiz_session(self, topic, subject, pct, total, correct, hints, results, topic_id=None) -> int:
         """Save a quiz session atomically: quiz attempt + session log + per-question results."""
+        topic_id = topic_id or topic_id_for(subject, topic)
         with self.transaction():
-            quiz_id = self.add_quiz(topic, subject, pct, total, correct, hints)
+            quiz_id = self.add_quiz(topic, subject, pct, total, correct, hints, topic_id=topic_id)
             self.log_session("quiz", topic=topic, subject=subject)
-            self.add_question_results("quiz", quiz_id, results)
+            self.add_question_results("quiz", quiz_id, results, topic_id=topic_id)
         return quiz_id
 
     def save_exam_session(self, topic, subject, pct, total, correct, time_taken,
-                          answers, qtype, results) -> int:
+                          answers, qtype, results, topic_id=None) -> int:
         """Save an exam session atomically: exam result + session log + per-question results."""
+        topic_id = topic_id or topic_id_for(subject, topic)
         with self.transaction():
             exam_id = self.add_exam(topic, subject, pct, total, correct, time_taken,
-                                    answers=answers, qtype=qtype)
+                                    answers=answers, qtype=qtype, topic_id=topic_id)
             self.log_session("exam", topic=topic, subject=subject, details=qtype)
-            self.add_question_results("exam", exam_id, results)
+            self.add_question_results("exam", exam_id, results, topic_id=topic_id)
         return exam_id

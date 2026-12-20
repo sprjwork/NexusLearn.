@@ -7,9 +7,10 @@ Also supports reading physics week files from Obsidian for detailed physics cont
 import os
 import re
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Any
 from data.config import resolve_physics_dir, _guess_vault
+from data.check_format import check_format
 
 
 @dataclass
@@ -30,6 +31,9 @@ class MCQData:
     explanation: str
     topic: str
     chapter: str = ""
+    is_authored: bool = False   # True = sourced from vault files; False = template/AI-generated
+    format_ok: bool = True      # result of check_format (authored items always pass)
+    format_issue: str = ""      # reason when format_ok is False
 
 
 @dataclass
@@ -41,6 +45,24 @@ class FRQData:
     topic: str
     chapter: str = ""
     points: int = 5
+    is_authored: bool = False   # True = sourced from vault files; False = template/AI-generated
+    format_ok: bool = True      # result of check_format (authored items always pass)
+    format_issue: str = ""      # reason when format_ok is False
+
+
+def _apply_format_check(item, subject_key: str, answer_key: str,
+                        distractors: Optional[list] = None):
+    """G4: authored items pass through; generated items are validated.
+
+    Records the result on item.format_ok / item.format_issue. Does not
+    change item.is_authored — that reflects the source, not the check result.
+    """
+    if item.is_authored:
+        item.format_ok, item.format_issue = True, ""
+    else:
+        item.format_ok, item.format_issue = check_format(
+            subject_key, item.question, answer_key, distractors)
+    return item
 
 
 # --- Generic content generators for any subject ---
@@ -56,6 +78,17 @@ class SubjectContentGenerator:
         """
         self.topics = topics
         self.subject_name = subject_name
+
+    @staticmethod
+    def _parse_subject_key(subject_name: str) -> str:
+        """Parse subject key from subject_name (e.g. 'PHY 2048 — Physics I' → 'PHY')."""
+        for key in ('PHY', 'MTH', 'CHE', 'CS', 'ENG'):
+            if key in subject_name:
+                return key
+        return "PHY"
+
+    def _subject_key(self) -> str:
+        return self._parse_subject_key(self.subject_name)
 
     def generate_flashcards(self, n: int = 20) -> List[FlashcardData]:
         """Generate flashcards from topic names and mastery levels."""
@@ -119,7 +152,12 @@ class SubjectContentGenerator:
         return cards[:max(n, len(cards))]
 
     def generate_mcqs(self, n: int = 10) -> List[MCQData]:
-        """Generate MCQ questions from topics."""
+        """Generate MCQ questions from topics with format validation.
+
+        Authored questions (read from physics week files) pass automatically.
+        AI-generated questions are checked for answer leaks and quality.
+        """
+        subject_key = self._subject_key()
         questions = []
         topic_names = [t.name for t in self.topics if t.name]
 
@@ -139,20 +177,26 @@ class SubjectContentGenerator:
             correct_idx = options.index(correct)
             correct_letter = chr(65 + correct_idx)
 
-            questions.append(MCQData(
+            q = MCQData(
                 question=question_text,
                 options=options,
                 correct=correct_letter,
                 explanation=f"The correct answer is {correct_letter}: {correct}",
                 topic=topic,
                 chapter=self.subject_name,
-            ))
+                is_authored=False,  # template-generated, not from vault
+            )
+
+            # G4: validate against the answer TEXT (not the letter) and wrong options only
+            _apply_format_check(q, subject_key, correct, wrong_options)
+            questions.append(q)
 
         random.shuffle(questions)
         return questions[:max(n, len(questions))]
 
     def generate_frqs(self, n: int = 10) -> List[FRQData]:
-        """Generate FRQ questions from topics."""
+        """Generate FRQ questions from topics with format validation."""
+        subject_key = self._subject_key()
         questions = []
         topic_names = [t.name for t in self.topics if t.name]
 
@@ -160,7 +204,7 @@ class SubjectContentGenerator:
             if len(questions) >= n:
                 break
 
-            questions.append(FRQData(
+            q = FRQData(
                 question=f"Explain the concept of {topic} in detail.",
                 model_answer=(
                     f"To explain {topic}:\n"
@@ -180,7 +224,12 @@ class SubjectContentGenerator:
                 ],
                 topic=topic,
                 chapter=self.subject_name,
-            ))
+                is_authored=False,  # template-generated, not from vault
+            )
+
+            # G4: format validation (FRQs have no distractors)
+            _apply_format_check(q, subject_key, q.model_answer)
+            questions.append(q)
 
         random.shuffle(questions)
         return questions[:max(n, len(questions))]
@@ -293,12 +342,16 @@ class PhysicsContentGenerator:
                             option_list = [o[1].strip() for o in options[:4]]
                             while len(option_list) < 4:
                                 option_list.append(f"Option {chr(65 + len(option_list))}")
-                            questions.append(MCQData(
+                            q = MCQData(
                                 question=q_text, options=option_list,
                                 correct=options[0][0],
                                 explanation=f"From practice questions in {wf.get('title', chapter)}.",
                                 topic=wf.get('title', ''), chapter=chapter,
-                            ))
+                                is_authored=True,  # parsed from vault week file
+                            )
+                            # G4: authored -> passes through check
+                            _apply_format_check(q, "PHY", option_list[0], option_list[1:])
+                            questions.append(q)
         random.shuffle(questions)
         return questions[:max(n, len(questions))]
 

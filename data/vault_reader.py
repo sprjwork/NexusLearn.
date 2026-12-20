@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 from datetime import datetime
+from data.keys import make_topic_id
 from data.config import resolve_vault_path, resolve_teacher_files_path, resolve_physics_dir
 
 @dataclass
@@ -20,6 +21,7 @@ class TopicMastery:
     baseline: str = ""               # vault's own rating, remembered once
     score: Optional[float] = None    # 0-100, None until there's evidence
     evidence: int = 0                # number of reviews behind the score
+    topic_id: str = ""               # stable ID: "{subject}__{topic_name}"
 
 @dataclass
 class PhysicsWeek:
@@ -172,6 +174,7 @@ class VaultReader:
                         mastery=mastery,
                         coverage=coverage,
                         notes=notes,
+                        topic_id=make_topic_id(current_subject.name, topic_name),
                     )
                     current_subject.topics.append(topic)
 
