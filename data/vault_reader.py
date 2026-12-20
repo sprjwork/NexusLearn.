@@ -24,6 +24,8 @@ class TopicMastery:
     topic_id: str = ""               # stable ID: "{subject}__{topic_name}"
     prerequisites: list = field(default_factory=list)  # topic prerequisites from dependency graph
     unlocks: list = field(default_factory=list)        # what this topic unlocks
+    evidence_by_kind: dict = field(default_factory=dict)  # G12: {item_type: count}
+    green_blockers: list = field(default_factory=list)    # G12: unmet green requirements
 
 @dataclass
 class PhysicsWeek:

@@ -19,11 +19,22 @@ Rules
 - A prerequisite name that matches no known topic is reported in
   ``GateStatus.unknown`` but does **not** lock the topic — a typo in the vault
   shouldn't block a student forever.
+
+G12: multi-kind evidence
+------------------------
+Pass ``evidence_policy`` (a ``mastery.EvidencePolicy``) to also require that each
+prerequisite's *evidence mix* satisfies the policy — e.g. a prerequisite that is
+green only because the vault rated it so, or only through MCQs, does not unlock
+its dependants. Evidence counts come from ``get_evidence(subject, topic_name)``
+(e.g. ``ProgressDB.get_evidence_by_item_type``) or, if that's not given, from
+``topic.evidence_by_kind`` as filled in by ``refresh_all_mastery``. Prerequisites
+held back this way appear in ``missing`` *and* in ``evidence_gaps`` with reasons.
+Without ``evidence_policy`` gating is level-only, exactly as before.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 REQUIRED_LEVELS = frozenset({"green"})
 
@@ -35,6 +46,8 @@ class GateStatus:
     unlocked: bool
     missing: list[str] = field(default_factory=list)   # known prereqs not yet mastered
     unknown: list[str] = field(default_factory=list)   # prereq names we couldn't resolve
+    # G12: prereq name -> unmet evidence requirements (subset of ``missing``)
+    evidence_gaps: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _key(s) -> str:
@@ -91,9 +104,17 @@ def _prereqs_for(subj_name, topic, subjects, prereq_map) -> list[str]:
     return list(getattr(topic, "prerequisites", None) or [])
 
 
+def _evidence_counts(subj_name, topic, get_evidence) -> dict:
+    if get_evidence is not None:
+        return dict(get_evidence(subj_name, topic.name) or {})
+    return dict(getattr(topic, "evidence_by_kind", None) or {})
+
+
 def gate_status(topic, subjects: dict, prerequisites: Optional[dict] = None, *,
                 subject: Optional[str] = None,
-                required_levels: Iterable[str] = REQUIRED_LEVELS) -> GateStatus:
+                required_levels: Iterable[str] = REQUIRED_LEVELS,
+                evidence_policy=None,
+                get_evidence: Optional[Callable[[str, str], dict]] = None) -> GateStatus:
     """Full unlock status of one topic (object, name, or topic_id)."""
     required = frozenset(required_levels)
     prereq_map = build_prerequisite_map(prerequisites) if prerequisites is not None else None
@@ -101,16 +122,21 @@ def gate_status(topic, subjects: dict, prerequisites: Optional[dict] = None, *,
     name = getattr(t, "name", None) or getattr(topic, "name", topic)
     tid = getattr(t, "topic_id", "") or ""
 
-    missing, unknown = [], []
+    missing, unknown, gaps = [], [], {}
     for p in _prereqs_for(subj_name or subject, t or topic, subjects, prereq_map):
-        _, pt = _find_topic(p, subjects, subj_name or subject)
+        p_subj, pt = _find_topic(p, subjects, subj_name or subject)
         if pt is None:
             unknown.append(p)
         elif pt is t:
             continue                       # self-reference: ignore
         elif getattr(pt, "mastery", "white") not in required:
             missing.append(pt.name)
-    return GateStatus(name, tid, not missing, missing, unknown)
+        elif evidence_policy is not None:
+            unmet = evidence_policy.unmet(_evidence_counts(p_subj, pt, get_evidence))
+            if unmet:
+                missing.append(pt.name)
+                gaps[pt.name] = unmet
+    return GateStatus(name, tid, not missing, missing, unknown, gaps)
 
 
 def can_unlock(topic, subjects: dict, prerequisites: Optional[dict] = None, **kw) -> bool:

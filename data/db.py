@@ -649,6 +649,31 @@ class ProgressDB:
                 "WHERE COALESCE(r.topic_id, f.topic_id) = ? GROUP BY 1", (tid,)).fetchall()
             return {r['item_type']: r['n'] for r in rows}
 
+    def get_evidence_matrix(self, subject: str = None) -> dict:
+        """G12: per-topic evidence counts in one query.
+
+        Returns ``{topic_id: {item_type: count}}``, optionally limited to one subject.
+        """
+        sql = (f"SELECT COALESCE(r.topic_id, f.topic_id) AS tid, {_ITEM_TYPE_SQL} AS item_type, "
+               "COUNT(*) AS n FROM reviews r LEFT JOIN flashcards f ON f.card_key = r.card_key "
+               "WHERE COALESCE(r.topic_id, f.topic_id) IS NOT NULL ")
+        args = ()
+        if subject:
+            prefix = make_topic_id(subject, "")
+            sql += "AND substr(COALESCE(r.topic_id, f.topic_id), 1, ?) = ? "
+            args = (len(prefix), prefix)
+        out: dict = {}
+        with self._db() as conn:
+            for r in conn.execute(sql + "GROUP BY 1, 2", args).fetchall():
+                out.setdefault(r['tid'], {})[r['item_type']] = r['n']
+        return out
+
+    def evidence_lookup(self, subject: str = None):
+        """G12: a ``get_evidence(subject, topic_name)`` callable for gating, backed
+        by a single ``get_evidence_matrix`` snapshot (avoids one query per topic)."""
+        matrix = self.get_evidence_matrix(subject)
+        return lambda subj, topic: matrix.get(make_topic_id(subj, topic), {})
+
     # ── G8: misconception evidence ───────────────────────────────────
 
     def record_misconception(self, subject, topic, misconception_id, *,

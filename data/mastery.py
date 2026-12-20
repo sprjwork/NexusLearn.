@@ -8,14 +8,19 @@ Score algorithm
   flashcard 1x. Events without an item_type fall back to their source.
 - Vault rating acts as a prior worth ~2 reviews
 - Promotion to green: at least 5 reviews, 2+ different days, latest within 30 days,
-  and at least ``min_application_evidence`` application-level (exam) reviews
+  and the topic's evidence mix satisfies an ``EvidencePolicy`` (G12):
+    * per-kind minimums (default: 1+ exam = application-level evidence), and
+    * evidence from at least ``min_distinct_kinds`` item types (default 2), so
+      a pile of one kind of item (e.g. only MCQs, or only exams) is not enough.
 - Demotion: follows score directly
+- ``MasteryResult.blockers`` lists every unmet promotion requirement, so the UI
+  can say *what* is still needed for green ("needs 1 more exam", ...).
 """
 
-from collections import defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Mapping, Optional
 
 GREEN_AT, YELLOW_AT = 70, 40
 HALF_LIFE_DAYS = 14
@@ -33,7 +38,10 @@ ITEM_TYPES = ("flashcard", "quiz_mcq", "quiz_frq", "exam")
 ITEM_TYPE_WEIGHT = {"flashcard": 1.0, "quiz_mcq": 1.0, "quiz_frq": 1.25, "exam": 1.5}
 APPLICATION_ITEM_TYPES = frozenset({"exam"})
 MIN_APPLICATION_EVIDENCE = 1
+MIN_DISTINCT_KINDS = 2
 _SOURCE_TO_ITEM_TYPE = {"exam": "exam", "quiz": "quiz_mcq", "flashcard": "flashcard"}
+ITEM_TYPE_LABEL = {"flashcard": "flashcard", "quiz_mcq": "MCQ",
+                   "quiz_frq": "FRQ", "exam": "exam"}
 
 
 def item_type_for(source: str, item_type: Optional[str] = None) -> str:
@@ -41,6 +49,60 @@ def item_type_for(source: str, item_type: Optional[str] = None) -> str:
     if item_type:
         return item_type
     return _SOURCE_TO_ITEM_TYPE.get(source or "", "flashcard")
+
+
+# --- G12: evidence policy ----------------------------------------------------
+
+@dataclass(frozen=True)
+class EvidencePolicy:
+    """What mix of item kinds a topic needs before it may be promoted to green.
+
+    ``min_per_kind``        e.g. ``{"exam": 1, "quiz_frq": 1}``
+    ``min_distinct_kinds``  number of different item types that must have evidence
+    """
+    min_per_kind: Mapping[str, int] = field(
+        default_factory=lambda: {"exam": MIN_APPLICATION_EVIDENCE})
+    min_distinct_kinds: int = MIN_DISTINCT_KINDS
+
+    def with_application_minimum(self, n: Optional[int]) -> "EvidencePolicy":
+        """Copy with the exam minimum overridden (legacy ``min_application_evidence``)."""
+        if n is None:
+            return self
+        per_kind = dict(self.min_per_kind)
+        if n > 0:
+            per_kind["exam"] = n
+        else:
+            per_kind.pop("exam", None)
+        return EvidencePolicy(per_kind, self.min_distinct_kinds)
+
+    def kind_gaps(self, counts: Mapping[str, int]) -> dict:
+        """``{item_type: how many more needed}`` for each unmet per-kind minimum."""
+        counts = counts or {}
+        return {k: n - counts.get(k, 0) for k, n in self.min_per_kind.items()
+                if counts.get(k, 0) < n}
+
+    def unmet(self, counts: Mapping[str, int]) -> list:
+        """Human-readable list of unmet evidence-mix requirements (empty = satisfied)."""
+        out = [f"needs {gap} more {ITEM_TYPE_LABEL.get(k, k)}"
+               + ("" if gap == 1 else " items")
+               for k, gap in self.kind_gaps(counts).items()]
+        kinds = sum(1 for n in (counts or {}).values() if n > 0)
+        if kinds < self.min_distinct_kinds:
+            out.append(f"needs evidence from {self.min_distinct_kinds}+ item types "
+                       f"(has {kinds})")
+        return out
+
+    def satisfied(self, counts: Mapping[str, int]) -> bool:
+        return not self.unmet(counts)
+
+
+DEFAULT_POLICY = EvidencePolicy()
+
+
+def evidence_by_kind(events: list) -> dict:
+    """Count events per resolved item_type, e.g. ``{'flashcard': 4, 'exam': 1}``."""
+    return dict(Counter(item_type_for(_field(e, "source", "flashcard"),
+                                      _field(e, "item_type", "")) for e in events))
 
 
 @dataclass
@@ -57,6 +119,13 @@ class MasteryResult:
     level: str
     evidence: int
     days: int
+    by_kind: dict = field(default_factory=dict)    # G12: {item_type: count}
+    blockers: list = field(default_factory=list)   # G12: unmet green requirements
+
+    @property
+    def green_ready(self) -> bool:
+        """True once every promotion requirement other than the score is met."""
+        return not self.blockers
 
 
 def level_for(score: Optional[float]) -> str:
@@ -75,23 +144,48 @@ def _field(e, name, default=None):
     return getattr(e, name) if hasattr(e, name) else e.get(name, default)
 
 
+def _resolve_policy(policy: Optional[EvidencePolicy],
+                    min_application_evidence: Optional[int]) -> EvidencePolicy:
+    return (policy or DEFAULT_POLICY).with_application_minimum(min_application_evidence)
+
+
+def promotion_blockers(events: list, now: Optional[datetime] = None,
+                       policy: Optional[EvidencePolicy] = None,
+                       min_application_evidence: Optional[int] = None) -> list:
+    """Every requirement (other than score) still standing between a topic and green."""
+    now = now or datetime.now()
+    policy = _resolve_policy(policy, min_application_evidence)
+    out = []
+    if len(events) < MIN_EVIDENCE_FOR_GREEN:
+        out.append(f"needs {MIN_EVIDENCE_FOR_GREEN - len(events)} more reviews")
+    whens = [_field(e, "when", now) for e in events]
+    days = len({w.date() for w in whens})
+    if days < MIN_DAYS_FOR_GREEN:
+        out.append(f"needs practice on {MIN_DAYS_FOR_GREEN}+ different days")
+    if whens and (now - max(whens)).days > STALE_DAYS:
+        out.append(f"no review in the last {STALE_DAYS} days")
+    out.extend(policy.unmet(evidence_by_kind(events)))
+    return out
+
+
 def _compute(events: list, baseline: str = "white",
              now: Optional[datetime] = None,
-             min_application_evidence: int = MIN_APPLICATION_EVIDENCE) -> MasteryResult:
+             min_application_evidence: Optional[int] = None,
+             policy: Optional[EvidencePolicy] = None) -> MasteryResult:
     """Core computation for a single topic."""
     now = now or datetime.now()
+    policy = _resolve_policy(policy, min_application_evidence)
+    blockers = promotion_blockers(events, now, policy)
     if not events:
-        return MasteryResult(None, baseline or "white", 0, 0)
+        return MasteryResult(None, baseline or "white", 0, 0, {}, blockers)
 
     num = den = 0.0
-    applied = 0
     for e in events:
         # Support both dicts and objects with .when attribute
-        when = _field(e, "when", datetime.now())
+        when = _field(e, "when", now)
         quality = _field(e, "quality", 3)
         source = _field(e, "source", "flashcard")
         kind = item_type_for(source, _field(e, "item_type", ""))
-        applied += kind in APPLICATION_ITEM_TYPES
 
         age_days = max(0.0, (now - when).total_seconds() / 86400)
         w = ITEM_TYPE_WEIGHT.get(kind, SOURCE_WEIGHT.get(source, 1.0)) \
@@ -106,32 +200,34 @@ def _compute(events: list, baseline: str = "white",
 
     score = round(100 * num / den, 1)
     level = level_for(score)
-    days = len({(e.when if hasattr(e, 'when') else e.get("when", datetime.now())).date() for e in events})
+    days = len({_field(e, "when", now).date() for e in events})
 
     # Promotion must be earned; demotion just follows the score.
-    if level == "green" and baseline != "green":
-        recent = max(e.when if hasattr(e, 'when') else e.get("when", datetime.now()) for e in events)
-        if (len(events) < MIN_EVIDENCE_FOR_GREEN
-                or days < MIN_DAYS_FOR_GREEN
-                or (now - recent).days > STALE_DAYS
-                or applied < min_application_evidence):
-            level = "yellow"
-            if score >= GREEN_AT:
-                score -= 1.0  # nudge back below threshold
+    # A vault-rated green baseline is trusted and not re-gated.
+    if level == "green" and baseline != "green" and blockers:
+        level = "yellow"
+        score -= 1.0  # nudge back below threshold
 
-    return MasteryResult(score, level, len(events), days)
+    return MasteryResult(score, level, len(events), days,
+                         evidence_by_kind(events), blockers)
 
 
 def compute_mastery(events: list, baseline: str = "white",
                     now: Optional[datetime] = None,
-                    min_application_evidence: int = MIN_APPLICATION_EVIDENCE) -> MasteryResult:
-    """Public entry-point: compute mastery for a single topic's events."""
-    return _compute(events, baseline, now, min_application_evidence)
+                    min_application_evidence: Optional[int] = None,
+                    policy: Optional[EvidencePolicy] = None) -> MasteryResult:
+    """Public entry-point: compute mastery for a single topic's events.
+
+    ``policy`` sets the evidence mix required for green (default ``DEFAULT_POLICY``);
+    ``min_application_evidence``, if given, overrides its exam minimum.
+    """
+    return _compute(events, baseline, now, min_application_evidence, policy)
 
 
 def refresh_all_mastery(subjects: dict, get_events,
                         now: Optional[datetime] = None,
-                        min_application_evidence: int = MIN_APPLICATION_EVIDENCE) -> int:
+                        min_application_evidence: Optional[int] = None,
+                        policy: Optional[EvidencePolicy] = None) -> int:
     """Refresh mastery for every topic across all subjects.
 
     Parameters
@@ -153,13 +249,15 @@ def refresh_all_mastery(subjects: dict, get_events,
         for topic in subj.topics:
             events = get_events(subj_name, topic.name)
             baseline = topic.baseline or topic.mastery
-            result = _compute(events, baseline, now, min_application_evidence)
+            result = _compute(events, baseline, now, min_application_evidence, policy)
 
             # Only write when the level actually changes
             old_level = topic.mastery
             topic.mastery = result.level
             topic.score = result.score
             topic.evidence = result.evidence
+            topic.evidence_by_kind = result.by_kind     # G12: read by gating / UI
+            topic.green_blockers = result.blockers
 
             # Capture baseline on first computation
             if not topic.baseline:
