@@ -15,6 +15,10 @@ from data.srs import quality_from_credit, make_card_key
 from data.physics_content import PhysicsContentGenerator, make_generator
 from data.mastery import refresh_all_mastery
 from data.keys import normalize_subject
+from data.prerequisite_queue import (
+    get_prerequisite_ordered_queue, count_locked_due, is_topic_unlocked,
+    is_lapse, propagate_lapse,
+)
 
 
 class FlashcardView(ctk.CTkFrame):
@@ -115,9 +119,10 @@ class FlashcardView(ctk.CTkFrame):
         return make_generator(self.vault_data, subject_name)
 
     def _refresh_due_cards(self):
-        """Load due cards and display first one."""
-        due = (self.db.get_due_cards_by_subject(self.subject_name)
-               if self.subject_name != "All" else self.db.get_due_cards())
+        """Load due cards (G11: prerequisite-gated, foundations first) and show the first."""
+        due = get_prerequisite_ordered_queue(self.subject_name, self.db, self.vault_data,
+                                             limit=None)
+        locked = count_locked_due(self.subject_name, self.db, self.vault_data)
 
         if not due:
             new = self._next_new_cards(limit=1)
@@ -135,7 +140,8 @@ class FlashcardView(ctk.CTkFrame):
                     'interval': c['interval'], 'ease': c['ease_factor'],
                     'repetitions': c['repetitions'], 'lapses': c['lapses']}
 
-        self.due_label.configure(text=f"{len(due)} due")
+        self.due_label.configure(
+            text=f"{len(due)} due" + (f" · {locked} locked" if locked else ""))
         self.current_card = data
         self.cards_reviewed = 0
         self._show_card()
@@ -146,7 +152,8 @@ class FlashcardView(ctk.CTkFrame):
         fresh = []
         for c in self.current_gen.generate_flashcards(500):
             k = make_card_key(self.subject_name, c.question)
-            if k not in known:
+            if k not in known and is_topic_unlocked(self.subject_name, c.topic,
+                                                    self.vault_data):
                 fresh.append(c)
                 if len(fresh) >= limit:
                     break
@@ -272,9 +279,19 @@ class FlashcardView(ctk.CTkFrame):
     def _rate_card(self, rating):
         """Rate the card (self-grade) and move to next."""
         c = self.current_card
-        self.db.record_review(
+        quality = self.RATING_QUALITY[rating]
+        new_state, _ = self.db.record_review(
             c['subject'], c['topic'], c['question'], c['answer'],
-            self.RATING_QUALITY[rating], source="flashcard")
+            quality, source="flashcard")
+
+        # G11: a lapse pulls a spot-check of its prerequisites into the queue
+        propagated = []
+        if is_lapse(quality, prev_reps=c.get('repetitions') or 0, lapses=new_state.lapses):
+            try:
+                propagated = [p['topic'] for p in propagate_lapse(
+                    c['subject'], c['topic'], self.db, self.vault_data) if p['card_ids']]
+            except Exception:
+                pass  # non-critical
 
         self.cards_reviewed += 1
         self.session_streak += 1
@@ -289,6 +306,11 @@ class FlashcardView(ctk.CTkFrame):
 
         # Show confirmation
         ratings_text = ["Needs review", "Hard", "Good", "Easy"]
+        if propagated:
+            ctk.CTkLabel(self.rating_frame,
+                         text="Also reviewing: " + ", ".join(propagated[:3]),
+                         font=ctk.CTkFont(size=10),
+                         text_color=self.YELLOW).pack(side='left', padx=5)
         ctk.CTkButton(
             self.rating_frame,
             text=f"✓ {ratings_text[rating]}",
