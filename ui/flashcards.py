@@ -19,6 +19,10 @@ from data.prerequisite_queue import (
     get_prerequisite_ordered_queue, count_locked_due, is_topic_unlocked,
     is_lapse, propagate_lapse,
 )
+from data.flashcard_logic import (
+    resolve_card_subject, interval_previews, suggest_rating,
+    RATING_QUALITY, RATING_TEXT, base_topic_name,
+)
 
 
 class FlashcardView(ctk.CTkFrame):
@@ -50,6 +54,7 @@ class FlashcardView(ctk.CTkFrame):
         self.current_card = None
         self.cards_reviewed = 0
         self.session_streak = 0
+        self._revealed = False  # G7: track if answer has been revealed
         self._build_layout()
 
     def _build_layout(self):
@@ -129,10 +134,7 @@ class FlashcardView(ctk.CTkFrame):
             if not new:
                 self._show_no_due()
                 return
-            card = new[0]
-            data = {'topic': card.topic, 'subject': self.subject_name,
-                    'question': card.question, 'answer': card.answer,
-                    'interval': 0, 'ease': 2.5, 'repetitions': 0, 'lapses': 0}
+            data = new[0]  # G3: dict with real subject, topic, topic_id
         else:
             c = due[0]
             data = {'topic': c['topic'], 'subject': c['subject'],
@@ -144,17 +146,31 @@ class FlashcardView(ctk.CTkFrame):
             text=f"{len(due)} due" + (f" · {locked} locked" if locked else ""))
         self.current_card = data
         self.cards_reviewed = 0
+        self._revealed = False  # G7: reset reveal state
         self._show_card()
 
     def _next_new_cards(self, limit):
-        """Generate new cards that don't have a known_card_key yet."""
+        """Generate new cards that don't have a known_card_key yet.
+
+        G3: Each card is resolved to a real subject/topic (never "All").
+        """
         known = self.db.known_card_keys()
         fresh = []
         for c in self.current_gen.generate_flashcards(500):
-            k = make_card_key(self.subject_name, c.question)
-            if k not in known and is_topic_unlocked(self.subject_name, c.topic,
-                                                    self.vault_data):
-                fresh.append(c)
+            # G3: resolve real subject from card data + selected_subject
+            subject, topic, topic_id = resolve_card_subject(
+                c, self.subject_name, self.vault_data)
+            if subject is None:
+                continue  # skip unresolvable cards in "All" mode
+            card_key = make_card_key(subject, c.question)
+            if card_key not in known and is_topic_unlocked(
+                    subject, base_topic_name(c.topic), self.vault_data):
+                fresh.append({
+                    'subject': subject, 'topic': topic, 'topic_id': topic_id,
+                    'question': c.question, 'answer': c.answer,
+                    'interval': 0, 'ease': 2.5,
+                    'repetitions': 0, 'lapses': 0,
+                })
                 if len(fresh) >= limit:
                     break
         return fresh[:limit]
@@ -209,6 +225,17 @@ class FlashcardView(ctk.CTkFrame):
                               text_color=self.TEXT_PRIMARY, anchor='w')
         q_text.pack(fill='x', padx=15, pady=(0, 8))
 
+        # G7: Optional typed recall box before reveal
+        self.recall_label = ctk.CTkLabel(q_frame, text="Type your recall (optional):",
+                                         font=ctk.CTkFont(size=10),
+                                         text_color=self.TEXT_MUTED)
+        self.recall_label.pack(anchor='w', padx=15, pady=(5, 2))
+
+        self.recall_var = ctk.StringVar()
+        self.recall_entry = ctk.Entry(q_frame, textvariable=self.recall_var,
+                                      font=ctk.CTkFont(size=12))
+        self.recall_entry.pack(fill='x', padx=15, pady=(0, 5))
+
         # Flip button
         self.flip_btn = ctk.CTkButton(q_frame, text="👁 Show Answer",
                                        font=ctk.CTkFont(size=13),
@@ -231,45 +258,81 @@ class FlashcardView(ctk.CTkFrame):
                                      text_color=self.TEXT_PRIMARY, anchor='w')
         answer_label.pack(fill='x', padx=15, pady=(0, 8))
 
-        # Rating buttons
-        self._build_rating_buttons()
+        # G7: Suggested rating label (hidden until answer revealed)
+        self.suggested_label = ctk.CTkLabel(
+            self.answer_frame, text="",
+            font=ctk.CTkFont(size=10, slant="italic"),
+            text_color=self.YELLOW)
+        self.suggested_label.pack(anchor='w', padx=15, pady=(0, 8))
 
     def _show_answer(self):
         """Reveal the answer and show rating buttons."""
         self.answer_frame.pack(fill='x', padx=20, pady=(5, 10))
         self.flip_btn.configure(text="✕ Hide Answer", command=self._hide_answer)
 
+        # G7: Auto-grade typed recall if provided
+        typed = self.recall_var.get().strip()
+        self.recall_entry.configure(state="disabled")
+        suggested_idx = None
+        if typed:
+            idx, result = suggest_rating(
+                typed, self.current_card['answer'],
+                self.current_card.get('subject', ''),
+                self.current_card.get('topic', ''))
+            if result and result.verdict in ("correct", "partial"):
+                suggested_idx = result.suggested_quality - 2
+                suggestion_text = (f"Auto-check: {result.verdict} ({int(result.coverage * 100)}% "
+                                   f"of key ideas) — suggested: {RATING_TEXT[suggested_idx]}")
+                self.suggested_label.configure(text=suggestion_text)
+            else:
+                self.suggested_label.configure(text="")
+        else:
+            self.suggested_label.configure(text="")
+
+        # G7: Build rating buttons only after answer is revealed
+        self._build_rating_buttons(suggested=suggested_idx)
+        self._revealed = True  # G7: mark as revealed
+
     def _hide_answer(self):
         """Hide the answer."""
         self.answer_frame.pack_forget()
         self.flip_btn.configure(text="👁 Show Answer", command=self._show_answer)
 
-    def _build_rating_buttons(self):
-        """Build the difficulty rating buttons."""
+    def _build_rating_buttons(self, suggested=None):
+        """Build the difficulty rating buttons.
+
+        G7: Accepts `suggested` index for auto-suggested button highlight.
+        Uses real SM-2 interval previews instead of hardcoded [1, 4, 7, 14].
+        """
         for w in self.rating_frame.winfo_children():
             w.destroy()
+
+        c = self.current_card
+        previews = interval_previews(c['interval'], c['ease'],
+                                     c['repetitions'], c['lapses'])
 
         labels = ["Again", "Hard", "Good", "Easy"]
         colors = [self.RED, self.ORANGE, self.GREEN, self.BLUE]
         short_labels = ["Again", "Hard", "Good", "Easy"]
-        intervals = [1, 4, 7, 14]
 
-        for i, (label, color, short_label, interval) in enumerate(
-                zip(labels, colors, short_labels, intervals)):
+        for i, (label, color, short_label, preview) in enumerate(
+                zip(labels, colors, short_labels, previews)):
             btn = ctk.CTkButton(
                 self.rating_frame,
                 text=label,
                 font=ctk.CTkFont(size=12, weight="bold"),
                 fg_color=color,
                 hover_color=self._darker(color),
+                border_width=2 if suggested == i else 0,
+                border_color=self.YELLOW if suggested == i else "transparent",
                 width=80,
                 height=40,
                 command=lambda idx=i: self._rate_card(idx)
             )
             btn.pack(side='left', padx=4, pady=5)
 
-            # Show interval hint
-            hint = ctk.CTkLabel(self.rating_frame, text=f"[{interval}d]",
+            # Show real interval preview
+            hint = ctk.CTkLabel(self.rating_frame, text=f"[{preview}]",
                                 font=ctk.CTkFont(size=9),
                                 text_color=self.TEXT_MUTED)
             hint.pack(side='left', padx=1)
@@ -282,7 +345,11 @@ class FlashcardView(ctk.CTkFrame):
         quality = self.RATING_QUALITY[rating]
         new_state, _ = self.db.record_review(
             c['subject'], c['topic'], c['question'], c['answer'],
-            quality, source="flashcard")
+            quality, source="flashcard", topic_id=c.get('topic_id'))
+
+        # G7: Clear all buttons, then show next-card confirmation
+        for w in self.rating_frame.winfo_children():
+            w.destroy()
 
         # G11: a lapse pulls a spot-check of its prerequisites into the queue
         propagated = []
