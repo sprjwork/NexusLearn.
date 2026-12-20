@@ -34,6 +34,13 @@ class MCQData:
     is_authored: bool = False   # True = sourced from vault files; False = template/AI-generated
     format_ok: bool = True      # result of check_format (authored items always pass)
     format_issue: str = ""      # reason when format_ok is False
+    hint_count: int = 0         # G9: number of hint levels revealed so far
+    hints_used: list = field(default_factory=list)  # G9: hint levels revealed (R0-R5 ints)
+
+    def get_hint(self, level: int, subject: str = "") -> Optional[str]:
+        """G9: hint text for one ladder level (does not record usage)."""
+        from data.hints import get_hint
+        return get_hint(subject or self.chapter, self.topic, self, level)
 
 
 @dataclass
@@ -48,6 +55,13 @@ class FRQData:
     is_authored: bool = False   # True = sourced from vault files; False = template/AI-generated
     format_ok: bool = True      # result of check_format (authored items always pass)
     format_issue: str = ""      # reason when format_ok is False
+    hint_count: int = 0         # G9: number of hint levels revealed so far
+    hints_used: list = field(default_factory=list)  # G9: hint levels revealed (R0-R5 ints)
+
+    def get_hint(self, level: int, subject: str = "") -> Optional[str]:
+        """G9: hint text for one ladder level (does not record usage)."""
+        from data.hints import get_hint
+        return get_hint(subject or self.chapter, self.topic, self, level)
 
 
 def _apply_format_check(item, subject_key: str, answer_key: str,
