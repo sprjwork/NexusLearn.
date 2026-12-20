@@ -125,7 +125,10 @@ def test_green_requires_application_evidence():
     assert with_exam.level == "green"
 
     relaxed = compute_mastery(_events(6), now=NOW, min_application_evidence=0)
-    assert relaxed.level == "green"
+    # dropping the exam minimum still leaves G12's multi-kind requirement
+    assert relaxed.level == "yellow"
+    mixed = _events(5) + _events(1, "quiz_mcq", "quiz")
+    assert compute_mastery(mixed, now=NOW, min_application_evidence=0).level == "green"
 
 
 def test_green_baseline_not_demoted_for_missing_exam():
@@ -143,15 +146,23 @@ def test_item_type_weights_frq_above_mcq():
 
 
 def test_dict_events_without_item_type_still_work():
-    events = [{"quality": 5, "source": "exam", "when": NOW - timedelta(days=i)} for i in range(5)]
+    events = [{"quality": 5, "source": "exam", "when": NOW - timedelta(days=i)} for i in range(4)]
+    events.append({"quality": 5, "source": "quiz", "when": NOW})
     assert compute_mastery(events, now=NOW).level == "green"
 
 
 def test_refresh_all_mastery_passes_min_application_evidence(subjects):
+    from data.mastery import ReviewEvent
     subj = {PHY: SubjectArea(PHY, topics=[_t("Vectors", "white")])}
     refresh_all_mastery(subj, lambda s, t: _events(6), now=NOW)
     assert subj[PHY].topics[0].mastery == "yellow"
+    # min_application_evidence=0 alone doesn't bypass multi-kind gating
     refresh_all_mastery(subj, lambda s, t: _events(6), now=NOW, min_application_evidence=0)
+    assert subj[PHY].topics[0].mastery == "yellow"
+    # need at least 2 evidence kinds
+    events = list(_events(6)) + [ReviewEvent(quality=5, source="quiz", when=NOW,
+                                            item_type="quiz_mcq")]
+    refresh_all_mastery(subj, lambda s, t: events, now=NOW, min_application_evidence=0)
     assert subj[PHY].topics[0].mastery == "green"
 
 
