@@ -1,4 +1,5 @@
 """Tests for the bad-keys fix: vocabulary, migration, and stats."""
+import sqlite3
 import tempfile, os
 import unittest
 from pathlib import Path
@@ -31,8 +32,22 @@ class TestNormalize(unittest.TestCase):
 class TestMigration(unittest.TestCase):
     def test_migration_repairs_legacy_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
-            db = ProgressDB(os.path.join(tmp, "t.db"))
-            conn = db._get_conn()
+            db_path = os.path.join(tmp, "t.db")
+
+            # Create a bare-minimum legacy DB: only the tables and columns the
+            # ORIGINAL (pre-migration) version of NexusLearn would have created.
+            # The current _init_db will ALTER TABLEs to add the new columns.
+            conn = sqlite3.connect(db_path)
+            # Create legacy tables.  flashcards is deliberately omitted here
+            # so that _init_db can CREATE it with the full current schema
+            # (including card_key) via executescript.
+            conn.execute("""CREATE TABLE IF NOT EXISTS exam_results (
+                id INTEGER PRIMARY KEY, topic TEXT, subject TEXT, score REAL,
+                total INTEGER, correct INTEGER, time_taken INTEGER, date TEXT)""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS quiz_attempts (
+                id INTEGER PRIMARY KEY, topic TEXT, subject TEXT, score REAL,
+                total INTEGER, correct INTEGER, date TEXT)""")
+            # Insert legacy data with non-migrated subject values
             conn.execute(
                 "INSERT INTO exam_results (topic, subject, score, total, correct, "
                 "time_taken, date) VALUES ('exam-session','Both (MCQ + FRQ)',50,2,1,60,"
@@ -43,8 +58,9 @@ class TestMigration(unittest.TestCase):
             conn.commit()
             conn.close()
 
-            db._init_db()
-            db._init_db()  # running twice must change nothing further
+            # Now open the legacy DB through ProgressDB — this runs _init_db + _migrate
+            db = ProgressDB(db_path)
+            db.init_db()   # idempotent
 
             exam = db.get_exam_history()[0]
             self.assertEqual(

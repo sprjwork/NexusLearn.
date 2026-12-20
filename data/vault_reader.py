@@ -22,6 +22,8 @@ class TopicMastery:
     score: Optional[float] = None    # 0-100, None until there's evidence
     evidence: int = 0                # number of reviews behind the score
     topic_id: str = ""               # stable ID: "{subject}__{topic_name}"
+    prerequisites: list = field(default_factory=list)  # topic prerequisites from dependency graph
+    unlocks: list = field(default_factory=list)        # what this topic unlocks
 
 @dataclass
 class PhysicsWeek:
@@ -447,9 +449,11 @@ class VaultReader:
             for subject in subjects.values():
                 for topic in subject.topics:
                     if topic.name == topic_name:
-                        topic_data = asdict(topic)
-                        topic_data['prerequisites'] = dep_info['prerequisites']
-                        topic_data['unlocks'] = dep_info['unlocks']
+                        # Attach prerequisites/unlocks to the topic object itself
+                        topic.prerequisites = dep_info.get('prerequisites', [])
+                        topic.unlocks = dep_info.get('unlocks', [])
+                        # Also build subject-level dependency map
+                        subject.dependencies[topic_name] = dep_info
                         break
 
         # Parse weaknesses
