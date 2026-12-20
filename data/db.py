@@ -20,6 +20,10 @@ from data.keys import (normalize_subject, ALL_SUBJECTS, MIXED_TOPIC, UNKNOWN_SUB
                        make_topic_id, topic_id_for)
 from data.activity import build_series, current_streak
 
+# G10: a review's evidence kind; legacy rows (item_type NULL) fall back to their source.
+_ITEM_TYPE_SQL = ("COALESCE(r.item_type, CASE r.source WHEN 'exam' THEN 'exam' "
+                  "WHEN 'quiz' THEN 'quiz_mcq' ELSE 'flashcard' END)")
+
 
 @dataclass
 class QuizAttempt:
@@ -191,9 +195,25 @@ class ProgressDB:
                     quality INTEGER NOT NULL,
                     prev_interval REAL, prev_ease REAL,
                     prev_reps INTEGER, prev_lapses INTEGER, prev_next_review TEXT,
+                    item_type TEXT,
                     reviewed_at TEXT DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_reviews_key ON reviews(card_key);
+
+                CREATE TABLE IF NOT EXISTS misconception_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_id TEXT NOT NULL DEFAULT 'default',
+                    subject TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    topic_id TEXT,
+                    misconception_id TEXT NOT NULL,
+                    item_type TEXT,
+                    context TEXT,
+                    occurred_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_mc_student
+                    ON misconception_events(student_id, misconception_id);
+                CREATE INDEX IF NOT EXISTS idx_mc_topic ON misconception_events(topic_id);
 
                 CREATE TABLE IF NOT EXISTS question_results (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -251,6 +271,13 @@ class ProgressDB:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_qr_topic_id ON question_results(topic_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_topic_id ON reviews(topic_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_flashcard_topic_id ON flashcards(topic_id)")
+
+        # --- G10: evidence kind per review. Legacy rows stay NULL and are
+        # resolved at read time from `source` (see _ITEM_TYPE_SQL), so we never
+        # guess whether an old quiz review was an MCQ or an FRQ.
+        rcols = {r['name'] for r in conn.execute("PRAGMA table_info(reviews)").fetchall()}
+        if 'item_type' not in rcols:
+            conn.execute("ALTER TABLE reviews ADD COLUMN item_type TEXT")
 
         # Migrate old labels
         conn.execute(f"UPDATE exam_results SET qtype = subject, subject = ? "
@@ -326,17 +353,25 @@ class ProgressDB:
             return {r['card_key'] for r in rows}
 
     def record_review(self, subject, topic, question, answer, quality, source="flashcard",
-                      topic_id=None):
+                      topic_id=None, item_type=None):
         """Create the card on first sight, then schedule it. Returns (state, next_date).
 
         quality is AGAIN/HARD/GOOD/EASY (2/3/4/5).
         topic_id defaults to topic_id_for(subject, topic).
+        item_type is one of mastery.ITEM_TYPES; when omitted it's inferred from
+        an unambiguous source ('flashcard', 'exam') and left NULL for 'quiz'.
 
         The log insert and card update commit together or not at all.
         """
         if normalize_subject(subject) == ALL_SUBJECTS:
             raise ValueError("record_review needs a real subject, not an 'all' filter label")
         from data.srs import CardState, schedule, make_card_key
+        from data.mastery import ITEM_TYPES
+
+        if item_type is None:
+            item_type = source if source in ("flashcard", "exam") else None
+        elif item_type not in ITEM_TYPES:
+            raise ValueError(f"item_type must be one of {ITEM_TYPES}, got {item_type!r}")
 
         topic_id = topic_id or topic_id_for(subject, topic)
         key = make_card_key(subject, question)
@@ -357,9 +392,9 @@ class ProgressDB:
 
             conn.execute(
                 "INSERT INTO reviews (card_key, topic_id, source, quality, prev_interval, prev_ease, "
-                "prev_reps, prev_lapses, prev_next_review) VALUES (?,?,?,?,?,?,?,?,?)",
+                "prev_reps, prev_lapses, prev_next_review, item_type) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (key, topic_id, source, quality, old.interval, old.ease, old.reps, old.lapses,
-                 row['next_review']))
+                 row['next_review'], item_type))
             conn.execute(
                 "UPDATE flashcards SET interval=?, ease_factor=?, repetitions=?, lapses=?, "
                 "last_review=?, next_review=?, topic_id=COALESCE(topic_id, ?) WHERE card_key=?",
@@ -582,25 +617,122 @@ class ProgressDB:
         Quiz and exam answers are already logged via record_review(source=...),
         so the reviews table alone is the complete, non-duplicated event stream.
 
-        Returns list of dicts: {quality, source, when}
+        Returns list of dicts: {quality, source, item_type, when}
         """
         tid = topic_id or make_topic_id(subject_name, topic_name)
         with self._db() as conn:
             rows = conn.execute(
-                "SELECT r.quality, r.source, r.reviewed_at FROM reviews r "
-                "LEFT JOIN flashcards f ON f.card_key = r.card_key "
-                "WHERE COALESCE(r.topic_id, f.topic_id) = ? ORDER BY r.reviewed_at",
+                f"SELECT r.quality, r.source, {_ITEM_TYPE_SQL} AS item_type, r.reviewed_at "
+                "FROM reviews r LEFT JOIN flashcards f ON f.card_key = r.card_key "
+                "WHERE COALESCE(r.topic_id, f.topic_id) = ? ORDER BY r.reviewed_at, r.id",
                 (tid,),
             ).fetchall()
 
         events = []
-        for quality, source, ts in rows:
+        for quality, source, item_type, ts in rows:
             try:
                 when = datetime.fromisoformat(ts) if ts else datetime.now()
             except ValueError:
                 when = datetime.now()
-            events.append({"quality": quality, "source": source or "flashcard", "when": when})
+            events.append({"quality": quality, "source": source or "flashcard",
+                           "item_type": item_type, "when": when})
         return events
+
+    def get_evidence_by_item_type(self, subject_name: str, topic_name: str,
+                                  topic_id: str = None) -> dict:
+        """Count of reviews per item_type for one topic, e.g. {'flashcard': 7, 'exam': 1}."""
+        tid = topic_id or make_topic_id(subject_name, topic_name)
+        with self._db() as conn:
+            rows = conn.execute(
+                f"SELECT {_ITEM_TYPE_SQL} AS item_type, COUNT(*) AS n FROM reviews r "
+                "LEFT JOIN flashcards f ON f.card_key = r.card_key "
+                "WHERE COALESCE(r.topic_id, f.topic_id) = ? GROUP BY 1", (tid,)).fetchall()
+            return {r['item_type']: r['n'] for r in rows}
+
+    # ── G8: misconception evidence ───────────────────────────────────
+
+    def record_misconception(self, subject, topic, misconception_id, *,
+                             student_id="default", context=None, item_type=None,
+                             topic_id=None, when=None) -> int:
+        """Log one occurrence of a misconception. ``context`` may be a str or a dict."""
+        if isinstance(context, (dict, list)):
+            context = json.dumps(context)
+        ts = (when or datetime.now()).strftime('%Y-%m-%d %H:%M:%S')
+        with self._db() as conn:
+            cur = conn.execute(
+                "INSERT INTO misconception_events (student_id, subject, topic, topic_id, "
+                "misconception_id, item_type, context, occurred_at) VALUES (?,?,?,?,?,?,?,?)",
+                (student_id, normalize_subject(subject), topic,
+                 topic_id or topic_id_for(subject, topic), misconception_id, item_type,
+                 context, ts))
+            return cur.lastrowid
+
+    def get_misconception_events(self, student_id="default", subject=None, topic=None,
+                                 topic_id=None, misconception_id=None) -> list[dict]:
+        """Raw misconception events, oldest first. ``when`` is a datetime."""
+        sql, args = "SELECT * FROM misconception_events WHERE student_id = ?", [student_id]
+        tid = topic_id or (topic_id_for(subject, topic) if subject and topic else None)
+        if tid:
+            sql += " AND topic_id = ?"
+            args.append(tid)
+        elif subject:
+            sql += " AND subject = ?"
+            args.append(normalize_subject(subject))
+        if misconception_id:
+            sql += " AND misconception_id = ?"
+            args.append(misconception_id)
+        with self._db() as conn:
+            rows = [dict(r) for r in conn.execute(sql + " ORDER BY occurred_at, id", args)]
+        for r in rows:
+            r['when'] = datetime.fromisoformat(r['occurred_at'])
+        return rows
+
+    def get_misconception_counts(self, student_id="default", subject=None, topic=None,
+                                 topic_id=None) -> dict:
+        """{misconception_id: count} for a student, optionally scoped to subject/topic."""
+        counts: dict = {}
+        for e in self.get_misconception_events(student_id, subject, topic, topic_id):
+            counts[e['misconception_id']] = counts.get(e['misconception_id'], 0) + 1
+        return counts
+
+    def get_mastery_by_misconception(self, student_id="default", subject=None) -> list[dict]:
+        """Per misconception: how often it fired and how well its topics are going.
+
+        Returns one dict per misconception, most frequent first:
+            {misconception_id, count, topics: [topic_id...], last_seen,
+             review_count, avg_quality}   # avg_quality over those topics' reviews, or None
+        """
+        sql = ("SELECT misconception_id, COUNT(*) AS count, MAX(occurred_at) AS last_seen, "
+               "GROUP_CONCAT(DISTINCT topic_id) AS topics FROM misconception_events "
+               "WHERE student_id = ?")
+        args = [student_id]
+        if subject:
+            sql += " AND subject = ?"
+            args.append(normalize_subject(subject))
+        with self._db() as conn:
+            rows = conn.execute(sql + " GROUP BY misconception_id "
+                                      "ORDER BY count DESC, misconception_id", args).fetchall()
+            out = []
+            for r in rows:
+                topics = sorted(t for t in (r['topics'] or "").split(",") if t)
+                stats = {'n': 0, 'avg': None}
+                if topics:
+                    marks = ",".join("?" * len(topics))
+                    s = conn.execute(
+                        "SELECT COUNT(*) AS n, AVG(r.quality) AS avg FROM reviews r "
+                        "LEFT JOIN flashcards f ON f.card_key = r.card_key "
+                        f"WHERE COALESCE(r.topic_id, f.topic_id) IN ({marks})",
+                        topics).fetchone()
+                    stats = {'n': s['n'], 'avg': s['avg']}
+                out.append({
+                    'misconception_id': r['misconception_id'],
+                    'count': r['count'],
+                    'topics': topics,
+                    'last_seen': r['last_seen'],
+                    'review_count': stats['n'],
+                    'avg_quality': round(stats['avg'], 2) if stats['avg'] is not None else None,
+                })
+        return out
 
     # ── Atomic save helpers ──────────────────────────────────────────
 
