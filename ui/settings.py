@@ -128,8 +128,8 @@ class SettingsView(ctk.CTkFrame):
     # -- Persistence ---------------------------------------------------------
 
     def load_settings(self):
-        """Load settings from database (called on init)."""
-        pass  # _add_group already loads from DB
+        """No-op — _build_ui already loads from DB during construction."""
+        pass
 
     def save_settings(self):
         """Persist all setting fields to the database."""
