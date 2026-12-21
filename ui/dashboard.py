@@ -180,6 +180,25 @@ class DashboardView(ctk.CTkFrame):
                       font=ctk.CTkFont(size=10, family="Segoe UI"),
                       text_color=self.TEXT_MUTED).pack(anchor='w', pady=(0, 2))
 
+        # Prober result display
+        prober = self.db.get_prober_result(subj_name)
+        if prober and prober.get("floor_topic"):
+            ctk.CTkLabel(card,
+                          text=f"\u2b06 Floor: {prober['floor_topic']}",
+                          font=ctk.CTkFont(size=10, family="Segoe UI"),
+                          text_color=self.ACCENT_LIGHT,
+                          anchor='w').pack(anchor='w', padx=14, pady=(2, 0))
+
+        # "Run Prober" button
+        probe_btn = ctk.CTkButton(
+            card, text="\U0001f4ca Run Prober", height=24,
+            font=ctk.CTkFont(size=10, family="Segoe UI"),
+            fg_color=self.BG, hover_color=self.ACCENT,
+            text_color=self.TEXT, corner_radius=8,
+            command=lambda s=subj_name: self._open_probe(s),
+        )
+        probe_btn.pack(anchor='w', padx=14, pady=(4, 8))
+
         # Hover: highlight card on mouse enter/leave, propagate to all children
         card_bg = self.SURFACE
         hover_bg = self.SURFACE_HOVER
@@ -256,10 +275,23 @@ class DashboardView(ctk.CTkFrame):
 
     def _get_recommendations(self):
         recs = []
+
+        def _prereqs_met(topic):
+            """Check if all of topic's prerequisites have green mastery."""
+            if not topic.prerequisites:
+                return True
+            subj_topics = {t.name: t for t in topic._subject.topics}
+            for prereq_name in topic.prerequisites:
+                prereq = subj_topics.get(prereq_name)
+                if not prereq or prereq.mastery != 'green':
+                    return False
+            return True
+
+        # 1. Find subject with most red/yellow topics where at least some have prereqs met
         worst_subj, worst_score = None, -1
         for name, subj in self.vault_data.subjects.items():
-            reds = sum(1 for t in subj.topics if t.mastery == 'red')
-            yellows = sum(1 for t in subj.topics if t.mastery == 'yellow')
+            reds = sum(1 for t in subj.topics if t.mastery == 'red' and _prereqs_met(t))
+            yellows = sum(1 for t in subj.topics if t.mastery == 'yellow' and _prereqs_met(t))
             total = len(subj.topics)
             if total > 0:
                 score = (reds * 3 + yellows * 2) / total
@@ -270,10 +302,12 @@ class DashboardView(ctk.CTkFrame):
             recs.append(("Quiz \u00b7 " + worst_subj[:18],
                           lambda s=worst_subj: self._open_quiz(s)))
 
+        # 2. Find subject with lowest green mastery (considering prereqs)
         lowest_subj, lowest_pct = None, 101
         for name, subj in self.vault_data.subjects.items():
-            if subj.topics:
-                pct = sum(1 for t in subj.topics if t.mastery == 'green') / len(subj.topics) * 100
+            met_topics = [t for t in subj.topics if _prereqs_met(t)]
+            if met_topics:
+                pct = sum(1 for t in met_topics if t.mastery == 'green') / len(met_topics) * 100
                 if pct < lowest_pct:
                     lowest_pct = pct
                     lowest_subj = name
@@ -390,3 +424,16 @@ class DashboardView(ctk.CTkFrame):
                 break
         if p and hasattr(p, '_show_view'):
             p._show_view("subject_detail", subject=subject_name)
+
+    def _open_probe(self, subject_name):
+        """Open the diagnostic placement probe for a subject."""
+        from ui.probe_view import ProbeView
+        toplevel = self.winfo_toplevel()
+        p = toplevel
+        while p and not hasattr(p, '_show_view'):
+            if hasattr(p, 'master') and p.master is not None:
+                p = p.master
+            else:
+                break
+        if p and hasattr(p, '_show_view'):
+            p._show_view("probe", subject_name)

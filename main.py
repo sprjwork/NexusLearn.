@@ -131,14 +131,15 @@ class NexusLearn(ctk.CTk):
 
         # Navigation
         nav_items = [
-            ("Dashboard", "🏠", "dashboard"),
-            ("Teach", "📖", "teach"),
-            ("Lessons", "🧩", "lessons"),
-            ("Videos", "🎬", "videos"),
-            ("Quiz", "📝", "quiz"),
-            ("Exam", "📋", "exam"),
-            ("Flashcards", "🃏", "flashcards"),
-            ("Progress", "📊", "progress"),
+            ("Dashboard", "\U0001f3e0", "dashboard"),
+            ("Teach", "\U0001f4d6", "teach"),
+            ("Lessons", "\U0001f9e9", "lessons"),
+            ("Videos", "\U0001f3ac", "videos"),
+            ("Quiz", "\U0001f4dd", "quiz"),
+            ("Exam", "\U0001f4cb", "exam"),
+            ("Flashcards", "\U0001f0cf", "flashcards"),
+            ("Progress", "\U0001f4ca", "progress"),
+            ("Settings", "\u2699\uFE0F", "settings"),
         ]
 
         self.nav_buttons = {}
@@ -307,6 +308,20 @@ class NexusLearn(ctk.CTk):
                 self._views["physics_weeks"] = PhysicsWeeksView(
                     self.content_frame, self.db, self.vault_data)
             target = self._views["physics_weeks"]
+        elif view_name == "probe":
+            from ui.probe_view import ProbeView
+            subj = str(subject or topic) if subject or topic else None
+            if "probe" not in self._views:
+                self._views["probe"] = ProbeView(
+                    self.content_frame, self.db, subject=subj)
+                self._views["probe"]._start_probe()
+            target = self._views["probe"]
+        elif view_name == "settings":
+            from ui.settings import SettingsView
+            if "settings" not in self._views:
+                self._views["settings"] = SettingsView(
+                    self.content_frame, self.db, self.vault_data)
+            target = self._views["settings"]
         elif view_name == "videos":
             target = self._views["videos"]
         else:
