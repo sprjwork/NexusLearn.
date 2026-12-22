@@ -46,11 +46,10 @@ class FlashcardView(ctk.CTkFrame):
         self.db = db
         self.vault_data = vault_data
         self.subject_name = "All"
-        # Create initial generator for all subjects
-        all_topics = []
-        for subj in self.vault_data.subjects.values():
-            all_topics.extend(subj.topics)
-        self.current_gen = PhysicsContentGenerator(topics=all_topics, subject_name="All Subjects")
+        # The content generator and the due-card queue are expensive; both are
+        # created on first show (see on_show), not at construction.
+        self.current_gen = None
+        self._loaded = False
         self.current_card = None
         self.cards_reviewed = 0
         self.session_streak = 0
@@ -110,21 +109,45 @@ class FlashcardView(ctk.CTkFrame):
         self.rating_frame = ctk.CTkFrame(self, fg_color=self.BG_CARD, corner_radius=0)
         self.rating_frame.pack(fill='x', padx=15, pady=10)
 
-        # Load and show
-        self._refresh_due_cards()
+        # Placeholder until on_show() loads the cards
+        ctk.CTkLabel(self.card_frame, text="Loading flashcards…",
+                     font=ctk.CTkFont(size=14),
+                     text_color=self.TEXT_SECONDARY).pack(pady=40)
+
+    def on_show(self):
+        """Called by the main window after the view is packed.
+
+        The first time, load cards *after* the view is drawn so the switch is
+        instant and the placeholder is visible while cards are generated.
+        """
+        if not self._loaded:
+            self._loaded = True
+            self.after(10, self._refresh_due_cards)
 
     def _on_subject_change(self, selected):
         """Switch to a new subject and reload flashcards."""
         self.subject_name = selected
         self.current_gen = self._make_generator(selected)
+        self._loaded = True
         self._refresh_due_cards()
 
     def _make_generator(self, subject_name: str):
         """Create a content generator filtered to the given subject."""
         return make_generator(self.vault_data, subject_name)
 
+    def _ensure_generator(self):
+        """Build the initial all-subjects generator on first use."""
+        if self.current_gen is None:
+            all_topics = []
+            for subj in self.vault_data.subjects.values():
+                all_topics.extend(subj.topics)
+            self.current_gen = PhysicsContentGenerator(topics=all_topics,
+                                                       subject_name="All Subjects")
+        return self.current_gen
+
     def _refresh_due_cards(self):
         """Load due cards (G11: prerequisite-gated, foundations first) and show the first."""
+        self._ensure_generator()
         due = get_prerequisite_ordered_queue(self.subject_name, self.db, self.vault_data,
                                              limit=None)
         locked = count_locked_due(self.subject_name, self.db, self.vault_data)
@@ -156,7 +179,7 @@ class FlashcardView(ctk.CTkFrame):
         """
         known = self.db.known_card_keys()
         fresh = []
-        for c in self.current_gen.generate_flashcards(500):
+        for c in self._ensure_generator().generate_flashcards(500):
             # G3: resolve real subject from card data + selected_subject
             subject, topic, topic_id = resolve_card_subject(
                 c, self.subject_name, self.vault_data)
@@ -179,7 +202,7 @@ class FlashcardView(ctk.CTkFrame):
         """Generate a question/answer pair from real physics content (deterministic per topic)."""
         seed = int(hashlib.md5(f"{subject}:{topic}".encode()).hexdigest(), 16)
         rng = random.Random(seed)
-        cards = self.current_gen.generate_flashcards(50)
+        cards = self._ensure_generator().generate_flashcards(50)
         if cards:
             card = rng.choice(cards)
             return card.question, card.answer
@@ -190,6 +213,9 @@ class FlashcardView(ctk.CTkFrame):
     def _show_card(self):
         """Display the current flashcard."""
         for w in self.card_frame.winfo_children():
+            w.destroy()
+        # Clear previous card's rating buttons / confirmation; rebuilt on reveal
+        for w in self.rating_frame.winfo_children():
             w.destroy()
 
         card = ctk.CTkFrame(self.card_frame, fg_color=self.BG_CARD, corner_radius=16)
@@ -232,7 +258,7 @@ class FlashcardView(ctk.CTkFrame):
         self.recall_label.pack(anchor='w', padx=15, pady=(5, 2))
 
         self.recall_var = ctk.StringVar()
-        self.recall_entry = ctk.Entry(q_frame, textvariable=self.recall_var,
+        self.recall_entry = ctk.CTkEntry(q_frame, textvariable=self.recall_var,
                                       font=ctk.CTkFont(size=12))
         self.recall_entry.pack(fill='x', padx=15, pady=(0, 5))
 
@@ -403,7 +429,7 @@ class FlashcardView(ctk.CTkFrame):
 
         subj_text = f"subject: {self.subject_name}" if self.subject_name != "All" else "all subjects"
         ctk.CTkLabel(card, text=f"No flashcards are due for review right now.\n"
-                                f"Great job keeping up with your {subj_text}!",
+                                f"Review cards when you're ready to continue.",
                      font=ctk.CTkFont(size=13),
                      text_color=self.TEXT_SECONDARY).pack(pady=10)
 

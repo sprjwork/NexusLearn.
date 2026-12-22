@@ -37,29 +37,6 @@ class QuizView(ctk.CTkFrame):
     RED = "#EF4444"
     BLUE = "#3B82F6"
 
-    STOP_WORDS = {
-        'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
-        'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
-        'should', 'may', 'might', 'shall', 'can', 'to', 'of', 'in', 'for',
-        'on', 'with', 'at', 'by', 'from', 'as', 'into', 'through', 'during',
-        'before', 'after', 'above', 'below', 'between', 'out', 'off', 'over',
-        'under', 'again', 'further', 'then', 'once', 'and', 'but', 'or',
-        'nor', 'so', 'yet', 'both', 'either', 'neither', 'not', 'only',
-        'own', 'same', 'than', 'too', 'very', 'just', 'about', 'up', 'down',
-        'it', 'its', 'i', 'me', 'my', 'we', 'our', 'you', 'your', 'he',
-        'she', 'they', 'them', 'their', 'his', 'her', 'this', 'that',
-        'these', 'those', 'what', 'which', 'who', 'whom', 'how', 'when',
-        'where', 'why', 'all', 'each', 'every', 'few', 'more', 'most',
-        'other', 'some', 'such', 'no', 'any', 'because', 'until', 'while',
-        'also', 'like', 'well', 'many', 'much', 'even', 'still', 'new',
-        'one', 'two', 'first', 'use', 'used', 'using', 'include', 'includes',
-        'including', 'fundamental', 'concept', 'important', 'related',
-        'example', 'examples', 'application', 'applications', 'principles',
-        'defined', 'definition', 'describes', 'described', 'term', 'terms',
-        'knowledge', 'based', 'built', 'key', 'also', 'known', 'call',
-        'called', 'means', 'provide', 'provides', 'providing',
-    }
-
     def __init__(self, parent, db: ProgressDB, vault_data):
         super().__init__(parent, fg_color=self.BG_DARK)
         self.db = db
@@ -314,6 +291,15 @@ class QuizView(ctk.CTkFrame):
             )
             radio.pack(fill='x', pady=2, anchor='w')
 
+        # Hint / message labels (used by _show_hint and _submit_answer)
+        self.hint_label = ctk.CTkLabel(card, text="", wraplength=700, justify='left',
+                                       font=ctk.CTkFont(size=12),
+                                       text_color=self.YELLOW)
+        self.hint_label.pack(anchor='w', padx=15)
+        self.msg_label = ctk.CTkLabel(card, text="", text_color=self.RED,
+                                      font=ctk.CTkFont(size=12))
+        self.msg_label.pack(anchor='w', padx=15, pady=(0, 8))
+
     def _render_frq(self, card, q):
         """Render an FRQ with a single text area and labels."""
         ctk.CTkLabel(card, text="\u270f\ufe0f Type your answer below:",
@@ -403,7 +389,10 @@ class QuizView(ctk.CTkFrame):
                      text_color=self.YELLOW).pack(anchor='w', padx=15, pady=(4, 2))
 
         # Show correct answer
-        ctk.CTkLabel(card, text=f"Correct: {q.get('answer', '(explanation)')}",
+        ci = q.get('correct_index', -1)
+        correct_text = (f"{q['correct_letter']}) {q['options'][ci]}"
+                        if 0 <= ci < len(q.get('options', [])) else q.get('answer', '(explanation)'))
+        ctk.CTkLabel(card, text=f"Correct: {correct_text}",
                      font=ctk.CTkFont(size=13, weight="bold"),
                      text_color=self.GREEN).pack(anchor='w', padx=15, pady=(4, 8))
 
@@ -495,7 +484,8 @@ class QuizView(ctk.CTkFrame):
             self.db.record_review(
                 q['subject'], q['topic'], q['question'], q['answer'],
                 quality_from_credit(credit, q['hints']), source="quiz",
-                topic_id=q.get('topic_id'))
+                topic_id=q.get('topic_id'),
+                item_type='quiz_mcq' if q['type'] == 'mcq' else 'quiz_frq')
         self.current_question += 1
         self._show_question()
 
@@ -518,13 +508,13 @@ class QuizView(ctk.CTkFrame):
 
         # Grade
         if pct >= 90:
-            grade = "Excellent! \U0001f31f"
+            grade = "All questions correct."
         elif pct >= 70:
-            grade = "Good job! \U0001f44d"
+            grade = "Mostly correct."
         elif pct >= 50:
-            grade = "Keep practicing! \U0001f4da"
+            grade = "Some parts need review."
         else:
-            grade = "Let's review this topic again \U0001f504"
+            grade = "Review the material."
 
         ctk.CTkLabel(card, text=grade,
                      font=ctk.CTkFont(size=18),

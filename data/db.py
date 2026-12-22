@@ -229,6 +229,98 @@ class ProgressDB:
                     answered_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_qr_subject ON question_results(subject, topic);
+
+                CREATE TABLE IF NOT EXISTS prober_results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subject TEXT NOT NULL,
+                    floor_topic TEXT,
+                    ceiling_topic TEXT,
+                    ordered_topics TEXT DEFAULT '[]',
+                    probe_count INTEGER DEFAULT 0,
+                    probe_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS lessons (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lesson_id TEXT NOT NULL UNIQUE,
+                    subject TEXT NOT NULL,
+                    topics TEXT DEFAULT '[]',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS lesson_turns (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lesson_id TEXT NOT NULL,
+                    turn_number INTEGER NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'tool')),
+                    content TEXT NOT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS pending_checks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lesson_id TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    correct_answer TEXT NOT NULL,
+                    proposition_id TEXT,
+                    explanation TEXT,
+                    misconception_id TEXT,
+                    quality INTEGER,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    approved INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_pending_lesson ON pending_checks(lesson_id);
+
+                CREATE TABLE IF NOT EXISTS projects (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    level TEXT DEFAULT 'beginner',
+                    status TEXT DEFAULT 'draft',
+                    teach_list TEXT,
+                    research_list TEXT,
+                    notes TEXT DEFAULT '',
+                    provider TEXT DEFAULT 'manual',
+                    raw_research TEXT,
+                    researched_at TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS project_topics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT DEFAULT 'concept',
+                    order_index INTEGER DEFAULT 0,
+                    summary TEXT DEFAULT '',
+                    role_in_project TEXT DEFAULT '',
+                    key_points TEXT DEFAULT '',
+                    glossary TEXT DEFAULT '',
+                    prerequisites TEXT DEFAULT '',
+                    sources TEXT,
+                    confidence TEXT DEFAULT '',
+                    origin TEXT DEFAULT '',
+                    state TEXT DEFAULT 'draft',
+                    user_edited INTEGER DEFAULT 0,
+                    linked_subject TEXT DEFAULT '',
+                    linked_topic TEXT DEFAULT '',
+                    concept_id INTEGER,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS project_items (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    topic_id INTEGER,
+                    item_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    metadata_json TEXT,
+                    card_key TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
             """)
             self._migrate(conn)
 
@@ -303,6 +395,44 @@ class ProgressDB:
                      f"WHERE type = 'exam' AND topic IN ({marks})", qtypes)
 
         self._migrate_topic_ids(conn)
+        self._migrate_projects(conn)
+
+    # Columns every project table must have; older DBs may be missing some.
+    _PROJECT_COLUMNS = {
+        'projects': {
+            'description': "TEXT DEFAULT ''", 'level': "TEXT DEFAULT 'beginner'",
+            'status': "TEXT DEFAULT 'draft'", 'teach_list': 'TEXT', 'research_list': 'TEXT',
+            'notes': "TEXT DEFAULT ''", 'provider': "TEXT DEFAULT 'manual'",
+            'raw_research': 'TEXT', 'researched_at': 'TEXT',
+            'created_at': 'TEXT', 'updated_at': 'TEXT',
+        },
+        'project_topics': {
+            'kind': "TEXT DEFAULT 'concept'", 'order_index': 'INTEGER DEFAULT 0',
+            'summary': "TEXT DEFAULT ''", 'role_in_project': "TEXT DEFAULT ''",
+            'key_points': "TEXT DEFAULT ''", 'glossary': "TEXT DEFAULT ''",
+            'prerequisites': "TEXT DEFAULT ''", 'sources': 'TEXT',
+            'confidence': "TEXT DEFAULT ''", 'origin': "TEXT DEFAULT ''",
+            'state': "TEXT DEFAULT 'draft'", 'user_edited': 'INTEGER DEFAULT 0',
+            'linked_subject': "TEXT DEFAULT ''", 'linked_topic': "TEXT DEFAULT ''",
+            'concept_id': 'INTEGER', 'created_at': 'TEXT',
+        },
+        'project_items': {
+            'topic_id': 'INTEGER', 'metadata_json': 'TEXT', 'card_key': 'TEXT',
+            'created_at': 'TEXT',
+        },
+    }
+
+    def _migrate_projects(self, conn):
+        """Add any project columns missing from tables created by older builds."""
+        for tbl, wanted in self._PROJECT_COLUMNS.items():
+            have = {r['name'] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            for col, decl in wanted.items():
+                if col not in have:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {decl}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_name ON projects(name)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ptopics_project "
+                     "ON project_topics(project_id, order_index)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pitems_topic ON project_items(topic_id)")
 
     def _migrate_topic_ids(self, conn):
         """Backfill topic_id on legacy rows (idempotent: only touches NULLs).
@@ -353,7 +483,7 @@ class ProgressDB:
             return {r['card_key'] for r in rows}
 
     def record_review(self, subject, topic, question, answer, quality, source="flashcard",
-                      topic_id=None, item_type=None):
+                      topic_id=None, item_type=None, **kwargs):
         """Create the card on first sight, then schedule it. Returns (state, next_date).
 
         quality is AGAIN/HARD/GOOD/EASY (2/3/4/5).
@@ -434,11 +564,14 @@ class ProgressDB:
 
     def add_flashcard(self, topic: str, subject: str, card_text: str = "",
                       question: str = "", answer: str = "") -> int:
+        from data.srs import make_card_key
+        # Same key record_review uses, so reviewing this card updates it instead of duplicating it
+        key = make_card_key(subject, question) if question else None
         with self._db() as conn:
             cur = conn.execute(
-                'INSERT INTO flashcards (topic, topic_id, subject, card_text, question, answer, interval, '
-                'ease_factor, repetitions, next_review) VALUES (?, ?, ?, ?, ?, ?, 0, 2.5, 0, ?)',
-                (topic, topic_id_for(subject, topic), subject, card_text, question, answer,
+                'INSERT INTO flashcards (topic, topic_id, subject, card_text, question, answer, card_key, '
+                'interval, ease_factor, repetitions, next_review) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 2.5, 0, ?)',
+                (topic, topic_id_for(subject, topic), subject, card_text, question, answer, key,
                  datetime.now().strftime('%Y-%m-%d %H:%M'))
             )
             return cur.lastrowid
@@ -801,3 +934,310 @@ class ProgressDB:
             for session_type, group in by_type.items():
                 self.add_question_results(session_type, sid, group, topic_id=topic_id)
         return sid
+
+    # ── Prober results (G14) ─────────────────────────────────────────────
+
+    def insert_prober_result(self, subject, floor_topic, ceiling_topic,
+                             ordered_topics, probe_count=0):
+        """Store or update the latest prober result for a subject."""
+        with self._db() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO prober_results
+                   (subject, floor_topic, ceiling_topic, ordered_topics, probe_count)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (subject, floor_topic, ceiling_topic,
+                 json.dumps(ordered_topics), probe_count)
+            )
+
+    def get_prober_result(self, subject):
+        """Return latest prober result for a subject, or None."""
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT * FROM prober_results WHERE subject = ? ORDER BY probe_date DESC LIMIT 1",
+                (subject,)
+            ).fetchone()
+        if not row:
+            return None
+        result = dict(row)
+        result["ordered_topics"] = json.loads(result.get("ordered_topics", "[]"))
+        return result
+
+    def delete_prober_result(self, subject):
+        """Clear prober result for a subject."""
+        with self._db() as conn:
+            conn.execute("DELETE FROM prober_results WHERE subject = ?", (subject,))
+
+    # ── Tutor lesson turns (G17) ─────────────────────────────────────
+
+    def start_lesson(self, subject: str, topics: list) -> str:
+        """Create a new lesson and return a unique lesson_id."""
+        import uuid
+        lesson_id = str(uuid.uuid4())[:8]
+        with self._db() as conn:
+            conn.execute(
+                "INSERT INTO lessons (lesson_id, subject, topics) VALUES (?, ?, ?)",
+                (lesson_id, subject, json.dumps(topics))
+            )
+        return lesson_id
+
+    def add_turn(self, lesson_id: str, turn_number: int, role: str, content: str):
+        """Add a single turn to the lesson transcript."""
+        with self._db() as conn:
+            conn.execute(
+                "INSERT INTO lesson_turns (lesson_id, turn_number, role, content) "
+                "VALUES (?, ?, ?, ?)",
+                (lesson_id, turn_number, role, content)
+            )
+
+    def get_transcript(self, lesson_id: str) -> list:
+        """Return all turns ordered by turn_number."""
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT turn_number, role, content FROM lesson_turns "
+                "WHERE lesson_id = ? ORDER BY turn_number",
+                (lesson_id,)
+            ).fetchall()
+        return [{"turn_number": r[0], "role": r[1], "content": r[2]} for r in rows]
+
+    def get_held_propositions(self) -> set:
+        """Return proposition IDs with at least one passing review (quality >= 3).
+
+        Reviews are linked to propositions via the card_key column.
+        """
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT card_key FROM reviews WHERE quality >= 3"
+            ).fetchall()
+        return {r[0] for r in rows}
+
+    def checks_have_passing(self, checks: list) -> bool:
+        """Return True if every check in the list has a passing review.
+
+        Parameters
+        ----------
+        checks : list
+            List of check dicts (each has an 'id' or 'content' key).
+
+        Returns
+        -------
+        bool
+        """
+        if not checks:
+            return True
+        card_keys = set()
+        for check in checks:
+            if "id" in check and check["id"]:
+                card_keys.add(check["id"])
+            elif "content" in check and check["content"]:
+                card_keys.add(check["content"])
+        if not card_keys:
+            return False
+        placeholders = ",".join("?" for _ in card_keys)
+        with self._db() as conn:
+            count = conn.execute(
+                f"SELECT COUNT(DISTINCT card_key) FROM reviews WHERE quality >= 3 "
+                f"AND card_key IN ({placeholders})",
+                list(card_keys)
+            ).fetchone()[0]
+        return count >= len(card_keys)
+
+    def get_learner_profile(self, subject: str, topic: str) -> dict:
+        """Return the learner's knowledge profile for one topic.
+
+        Returns dict with keys: held, developing, not_held,
+        active_misconceptions, teaching_preferences.
+        """
+        tid = topic_id_for(subject, topic)
+        events = self.get_review_events(subject, topic, tid or "")
+        misconceptions = self.get_misconception_counts(student_id="default",
+                                                        subject=subject, topic=topic)
+        mc_details: dict = {}
+        for mid, count in misconceptions.items():
+            rows = self.get_misconception_events(student_id="default",
+                                                  subject=subject, topic=topic,
+                                                  misconception_id=mid)
+            mc_details[mid] = {"count": count, "context": rows[0].get('context', '') if rows else ''}
+        # Map event qualities to mastery levels
+        held_ids = set()
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT card_key FROM reviews WHERE quality >= 4").fetchall()
+            held_ids = {r[0] for r in rows}
+        return {
+            "held": list(held_ids),
+            "developing": [e for e in events if e['quality'] == 3],
+            "not_held": [e for e in events if e['quality'] < 3],
+            "active_misconceptions": mc_details,
+            "teaching_preferences": {
+                "learning_style": self.get_setting('learning_style', 'mixed'),
+                "difficulty_level": self.get_setting('difficulty_level', 'intermediate'),
+            }
+        }
+
+    # ── G20.3: pending checks (AI-generated, awaiting approval) ────────
+
+    def save_pending_check(self, lesson_id, subject, topic, question,
+                           correct_answer, proposition_id=None,
+                           explanation=None, misconception_id=None, quality=None):
+        """Save an AI-generated check for later approval."""
+        with self._db() as conn:
+            cur = conn.execute(
+                "INSERT INTO pending_checks (lesson_id, subject, topic, question, "
+                "correct_answer, proposition_id, explanation, misconception_id, quality) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (lesson_id, normalize_subject(subject), topic, question,
+                 correct_answer, proposition_id, explanation, misconception_id, quality))
+            return cur.lastrowid
+
+    def get_pending_checks(self, lesson_id=None, subject=None, topic=None) -> list[dict]:
+        """Return pending checks, optionally filtered."""
+        sql = "SELECT * FROM pending_checks WHERE approved = 0"
+        args: list = []
+        if lesson_id:
+            sql += " AND lesson_id = ?"
+            args.append(lesson_id)
+        if subject:
+            sql += " AND subject = ?"
+            args.append(normalize_subject(subject))
+        if topic:
+            sql += " AND topic = ?"
+            args.append(topic)
+        with self._db() as conn:
+            rows = conn.execute(sql + " ORDER BY created_at DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def approve_pending_check(self, check_id: int) -> bool:
+        """Mark a pending check as approved (approved = 1)."""
+        with self._db() as conn:
+            cur = conn.execute(
+                "UPDATE pending_checks SET approved = 1 WHERE id = ? AND approved = 0",
+                (check_id,))
+            return cur.rowcount > 0
+
+    # ── Projects ─────────────────────────────────────────────────────
+
+    @staticmethod
+    def _sql_value(value):
+        """SQLite can't bind lists/dicts: store them as JSON text."""
+        if isinstance(value, (list, dict, tuple)):
+            return json.dumps(list(value) if isinstance(value, tuple) else value)
+        return value
+
+    def list_projects(self, include_archived: bool = False) -> list:
+        """All projects (oldest first) as ``Project`` objects; archived ones only on request."""
+        from data.projects import Project
+        sql = "SELECT * FROM projects"
+        if not include_archived:
+            sql += " WHERE COALESCE(status, '') != 'archived'"
+        with self._db() as conn:
+            rows = conn.execute(sql + " ORDER BY id").fetchall()
+        return [Project.from_row(dict(r)) for r in rows]
+
+    def get_project_by_name(self, name: str):
+        """Return the ``Project`` with this name (case-insensitive), or None."""
+        from data.projects import Project
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT * FROM projects WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) ORDER BY id LIMIT 1",
+                (name or "",)).fetchone()
+        return Project.from_row(dict(row)) if row else None
+
+    def create_project(self, project=None, **fields) -> int:
+        """Insert a project and return its new id.
+
+        Accepts a ``Project`` (``db.create_project(project)``) or plain fields
+        (``db.create_project(name="X", description="...")``).
+        """
+        from data.projects import Project
+        if project is None:
+            project = Project(**fields)
+        elif isinstance(project, str):
+            project = Project(name=project, **fields)
+        if not (project.name or "").strip():
+            raise ValueError("A project needs a name")
+        row = {k: self._sql_value(v) for k, v in project.to_row().items()}
+        now = datetime.now().strftime('%Y-%m-%d %H:%M')
+        row['created_at'] = row['updated_at'] = now
+        cols = ", ".join(row)
+        marks = ", ".join("?" * len(row))
+        with self._db() as conn:
+            cur = conn.execute(f"INSERT INTO projects ({cols}) VALUES ({marks})",
+                               tuple(row.values()))
+            project.id = cur.lastrowid
+            return cur.lastrowid
+
+    def update_project(self, project) -> None:
+        """Persist every editable field of an existing ``Project`` (matched by id)."""
+        if project.id is None:
+            raise ValueError("update_project needs a project with an id")
+        row = {k: self._sql_value(v) for k, v in project.to_row().items()}
+        row['updated_at'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+        assignments = ", ".join(f"{k} = ?" for k in row)
+        with self._db() as conn:
+            conn.execute(f"UPDATE projects SET {assignments} WHERE id = ?",
+                         (*row.values(), project.id))
+
+    def archive_project(self, project_id: int) -> None:
+        """Mark a project archived. Its topics, items and review history are kept."""
+        with self._db() as conn:
+            conn.execute(
+                "UPDATE projects SET status = 'archived', updated_at = ? WHERE id = ?",
+                (datetime.now().strftime('%Y-%m-%d %H:%M'), project_id))
+
+    def add_project_topic(self, project_id: int, topic) -> int:
+        """Insert one ``ProjectTopic`` (or an equivalent dict) and return its id."""
+        if isinstance(topic, dict):
+            from data.projects import ProjectTopic
+            known = ProjectTopic.__dataclass_fields__
+            topic = ProjectTopic(**{k: v for k, v in topic.items() if k in known})
+        row = {k: self._sql_value(v) for k, v in topic.to_row().items()}
+        row['project_id'] = project_id
+        cols = ", ".join(row)
+        marks = ", ".join("?" * len(row))
+        with self._db() as conn:
+            cur = conn.execute(f"INSERT INTO project_topics ({cols}) VALUES ({marks})",
+                               tuple(row.values()))
+            topic.id = cur.lastrowid
+            topic.project_id = project_id
+            return cur.lastrowid
+
+    def add_project_items(self, project_id: int, topic_id: int, items, item_type: str,
+                          fields=None) -> int:
+        """Store study items (flashcards / MCQs / short answers) for a project topic.
+
+        Each item is saved as JSON in ``content``; ``fields`` optionally limits
+        which keys are kept. Returns the number of items inserted.
+        """
+        if not items:
+            return 0
+        from data.srs import make_card_key
+        now = datetime.now().strftime('%Y-%m-%d %H:%M')
+        rows = []
+        for item in items:
+            data = item if isinstance(item, dict) else {"q": str(item)}
+            if fields:
+                data = {k: data[k] for k in fields if k in data}
+            question = str(data.get("q") or data.get("question") or "")
+            key = make_card_key(f"project:{project_id}", question) if question else None
+            rows.append((project_id, topic_id, item_type, json.dumps(data), key, now))
+        with self._db() as conn:
+            conn.executemany(
+                "INSERT INTO project_items (project_id, topic_id, item_type, content, "
+                "card_key, created_at) VALUES (?, ?, ?, ?, ?, ?)", rows)
+        return len(rows)
+
+    def get_active_project_topic_count(self, project_id: int) -> tuple:
+        """``(total, accepted)`` topic counts for a project; rejected topics don't count."""
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total, COALESCE(SUM(state = 'accepted'), 0) AS accepted "
+                "FROM project_topics WHERE project_id = ? AND COALESCE(state, '') != 'rejected'",
+                (project_id,)).fetchone()
+        return row['total'], row['accepted']
+
+    def get_review_signature(self) -> tuple:
+        """Cheap fingerprint of the reviews table; changes whenever a review is logged."""
+        with self._db() as conn:
+            row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM reviews").fetchone()
+        return (row[0], row[1])
+

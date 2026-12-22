@@ -85,6 +85,22 @@ class NexusLearn(ctk.CTk):
         self.db.init_db()
         print("  Database ready")
 
+        # Load project subjects into vault data (injects active projects as subjects)
+        print("Loading project subjects...")
+        try:
+            from data.vault_reader import load_projects_into_vault_data
+            load_projects_into_vault_data(self.db, self.vault_data)
+            print(f"  Active project subjects: {len(getattr(self.vault_data, '_project_subjects', {}))}")
+        except Exception as e:
+            print(f"  Warning: Could not load projects: {e}")
+
+        # Seed the projects database with any missing topics from vault
+        try:
+            from data.projects import seed_missing_projects
+            seed_missing_projects(self.db, self.vault_data)
+        except Exception:
+            pass
+
     def _build_layout(self):
         """Build the main app layout with sidebar and content area."""
         # Main container
@@ -98,18 +114,39 @@ class NexusLearn(ctk.CTk):
         self.content_frame = ctk.CTkFrame(self.container, fg_color=self.BG_DARK)
         self.content_frame.pack(fill='both', expand=True, side='right')
 
-        # Pre-build all persistent views for instant switching
-        self._views["dashboard"] = DashboardView(self.content_frame, self.db, self.vault_data)
-        self._views["quiz"] = QuizView(self.content_frame, self.db, self.vault_data)
-        self._views["exam"] = ExamView(self.content_frame, self.db, self.vault_data)
-        self._views["flashcards"] = FlashcardView(self.content_frame, self.db, self.vault_data)
-        self._views["progress"] = ProgressView(self.content_frame, self.db, self.vault_data)
-        self._views["lessons"] = LessonView(self.content_frame, self.db, self.vault_data)
-        self._views["_teach"] = self._make_teach_frame()
-        self._views["videos"] = self._make_videos_frame()
+        # Persistent views are built lazily: only the dashboard exists at startup,
+        # every other view is constructed the first time it is navigated to and
+        # then kept for instant switching.
+        args = (self.content_frame, self.db, self.vault_data)
+        self._view_factories = {
+            "quiz": lambda: QuizView(*args),
+            "exam": lambda: ExamView(*args),
+            "flashcards": lambda: FlashcardView(*args),
+            "progress": lambda: ProgressView(*args),
+            "lessons": lambda: LessonView(*args),
+            "teach": self._make_teach_frame,
+            "videos": self._make_videos_frame,
+            "projects": self._make_projects_frame,
+            "settings": self._make_settings_frame,
+            "physics_weeks": self._make_physics_weeks_frame,
+        }
 
-        # Pack dashboard by default (all others hidden via pack_forget)
+        self._views["dashboard"] = DashboardView(*args)
         self._views["dashboard"].pack(fill='both', expand=True)
+        self.nav_buttons["dashboard"].configure(fg_color=self.ACCENT,
+                                                text_color=self.TEXT_PRIMARY)
+
+    def _get_view(self, view_name):
+        """Return (view, just_built) for a persistent view, building it on first use."""
+        view = self._views.get(view_name)
+        if view is not None:
+            return view, False
+        factory = self._view_factories.get(view_name)
+        if factory is None:
+            return None, False
+        view = factory()
+        self._views[view_name] = view
+        return view, True
 
     def _build_sidebar(self):
         """Build sidebar navigation."""
@@ -132,6 +169,7 @@ class NexusLearn(ctk.CTk):
         # Navigation
         nav_items = [
             ("Dashboard", "\U0001f3e0", "dashboard"),
+            ("Projects", "\U0001f4c1", "projects"),
             ("Teach", "\U0001f4d6", "teach"),
             ("Lessons", "\U0001f9e9", "lessons"),
             ("Videos", "\U0001f3ac", "videos"),
@@ -259,21 +297,45 @@ class NexusLearn(ctk.CTk):
         return teach_frame
 
     def _make_videos_frame(self):
-        """Build and return the videos view frame (pre-built)."""
+        """Build and return the videos view (built on first visit)."""
         from ui.videos import VideosView
         return VideosView(self.content_frame, self.db, self.vault_data)
 
+    def _make_projects_frame(self):
+        """Build and return the projects list view (built on first visit)."""
+        from ui.projects import ProjectListView
+        # Set up callbacks for project detail navigation
+        projects_view = ProjectListView(self.content_frame, self.db, self.vault_data)
+        projects_view._on_project_click = self._show_project_detail
+        return projects_view
+
+    def _make_settings_frame(self):
+        from ui.settings import SettingsView
+        return SettingsView(self.content_frame, self.db, self.vault_data)
+
+    def _make_physics_weeks_frame(self):
+        from ui.physics_weeks import PhysicsWeeksView
+        return PhysicsWeeksView(self.content_frame, self.db, self.vault_data)
+
+    def _show_project_detail(self, project):
+        """Handle clicking on a project card — show its detail view."""
+        self._show_view("project_detail", topic=project.id)
+
     def _show_view(self, view_name, topic=None, subject=None):
-        """Switch between views by hiding/showing pre-built frames."""
+        """Switch views: build the target on first use, hide the rest, show it."""
+        target, needs_refresh = self._resolve_view(view_name, topic, subject)
+        if target is None:
+            return          # unknown view: leave the current one on screen
+
         # Update sidebar highlight
         for name, btn in self.nav_buttons.items():
             btn.configure(fg_color=self.ACCENT if name == view_name else "transparent",
                           text_color=self.TEXT_PRIMARY if name == view_name else self.TEXT_SECONDARY)
 
-        # Hide all views first
+        # Hide every other view; destroy transient detail views so they don't accumulate
         for widget in self.content_frame.winfo_children():
-            # Only destroy subject_detail views — prevents accumulation
-            # when rapidly opening/closing different subjects
+            if widget is target:
+                continue
             if getattr(widget, '_is_subject_detail', False):
                 try:
                     widget.destroy()
@@ -282,58 +344,72 @@ class NexusLearn(ctk.CTk):
             else:
                 widget.pack_forget()
 
-        # Get or build the target view
-        if view_name == "subject_detail":
-            from ui.subject_detail import SubjectDetailView
-            # Always create a fresh instance — old ones are destroyed above
-            subj = str(subject or topic or "Unknown")
-            target = SubjectDetailView(self.content_frame, self.db, self.vault_data, subj)
-        elif view_name in self._views:
-            target = self._views[view_name]
-            # Update subject-specific views with new data
-            if view_name == "quiz" and topic and subject:
-                if hasattr(target, "load_quiz_for"):
-                    target.load_quiz_for(topic, subject)
-            elif view_name == "flashcards" and topic and subject:
-                if hasattr(target, "load_flashcards_for"):
-                    target.load_flashcards_for(topic, subject)
-            elif view_name == "exam" and topic and subject:
-                if hasattr(target, "load_exam_for"):
-                    target.load_exam_for(topic, subject)
-            elif view_name == "lessons" and topic and subject:
-                target.load_lesson_for(topic, subject)
-        elif view_name == "physics_weeks":
-            from ui.physics_weeks import PhysicsWeeksView
-            if "physics_weeks" not in self._views:
-                self._views["physics_weeks"] = PhysicsWeeksView(
-                    self.content_frame, self.db, self.vault_data)
-            target = self._views["physics_weeks"]
-        elif view_name == "probe":
-            from ui.probe_view import ProbeView
-            subj = str(subject or topic) if subject or topic else None
-            if "probe" not in self._views:
-                self._views["probe"] = ProbeView(
-                    self.content_frame, self.db, subject=subj)
-                self._views["probe"]._start_probe()
-            target = self._views["probe"]
-        elif view_name == "settings":
-            from ui.settings import SettingsView
-            if "settings" not in self._views:
-                self._views["settings"] = SettingsView(
-                    self.content_frame, self.db, self.vault_data)
-            target = self._views["settings"]
-        elif view_name == "videos":
-            target = self._views["videos"]
-        else:
-            return
-
-        # Refresh persistent views so they show current data
-        if hasattr(target, "refresh"):
+        # A persistent view being revisited is refreshed so it shows current data.
+        # Views that were just constructed already rendered current data, so
+        # refreshing them again would only repeat the work.
+        if needs_refresh and hasattr(target, "refresh"):
             target.refresh()
 
-        # Show the target view
-        target.pack(fill='both', expand=True)
+        if not target.winfo_manager():
+            target.pack(fill='both', expand=True)
         self.current_view = view_name
+
+        # Views can defer expensive first-time work until they are on screen
+        if hasattr(target, "on_show"):
+            target.on_show()
+
+    def _resolve_view(self, view_name, topic=None, subject=None):
+        """Return (target_view, needs_refresh) for a navigation request."""
+        if view_name == "subject_detail":
+            from ui.subject_detail import SubjectDetailView
+            # Always a fresh instance — the previous one is destroyed by _show_view
+            subj = str(subject or topic or "Unknown")
+            return SubjectDetailView(self.content_frame, self.db, self.vault_data, subj), False
+
+        if view_name == "probe":
+            from ui.probe_view import ProbeView
+            subj = str(subject or topic) if subject or topic else None
+            probe = self._views.get("probe")
+            if probe is None or getattr(probe, "_nexus_subject", None) != subj:
+                if probe is not None:
+                    probe.destroy()
+                probe = ProbeView(self.content_frame, self.db, subject=subj)
+                probe._nexus_subject = subj
+                probe._start_probe()
+                self._views["probe"] = probe
+                return probe, False
+            return probe, True
+
+        if view_name == "project_detail":
+            from data.projects import get_project_by_id, get_project_topics_by_id
+            from ui.projects import ProjectDetail
+            # Look up project by ID passed as topic parameter
+            project = get_project_by_id(self.db, str(topic or ""))
+            if project is None:
+                view, built = self._get_view("projects")   # fall back to the list
+                return view, not built
+            topics = get_project_topics_by_id(self.db, project.id)
+
+            def _open_study(mode, subj_name, topic_name):
+                if mode in ("flashcards", "quiz", "exam"):
+                    self._show_view(mode, topic=topic_name, subject=subj_name)
+
+            return ProjectDetail(self.content_frame, self.db, self.vault_data,
+                                 project, topics[0] if topics else None,
+                                 on_back=lambda: self._show_view("projects"),
+                                 on_open_study=_open_study), False
+
+        target, built = self._get_view(view_name)
+        if target is None:
+            return None, False
+
+        # Point subject-specific views at the requested topic
+        if topic and subject:
+            loader = {"quiz": "load_quiz_for", "flashcards": "load_flashcards_for",
+                      "exam": "load_exam_for", "lessons": "load_lesson_for"}.get(view_name)
+            if loader and hasattr(target, loader):
+                getattr(target, loader)(topic, subject)
+        return target, not built
 
     def _handle_teach(self, question, subject):
         """Handle teaching interaction."""

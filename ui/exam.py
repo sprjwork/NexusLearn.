@@ -498,7 +498,7 @@ class ExamView(ctk.CTkFrame):
                     saved = q.get('_saved_answer', '')
                     q['user_answer'] = saved if saved else "No answer"
                     q['graded'] = (saved == q['correct'])
-                    score += 1 if q['graded'] else 0
+                    # scored once below with the shared points logic
                     # Feed SM-2 only on wrong answers (wrong = strong signal of weakness)
                     if not q['graded']:
                         self.db.record_review(
